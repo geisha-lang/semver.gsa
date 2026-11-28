@@ -362,5 +362,15 @@ def main(): Void = {
     assertBadReq("req_partial_pre", "^1.2-alpha.1");
     assertBadReq("req_wild_pre", "1.2.*-alpha.1");
 
+    // 10. Contract & boundary checks (reflexivity, antisymmetry, INT_MAX components, empty pre/build)
+    let vMax = mustParse("2147483647.2147483647.2147483647");
+    assertEq("max_comp_fmt", "2147483647.2147483647.2147483647", formatVersion(vMax));
+    assertEq("cmp_self_rel", "0", intToStr(compareVersion(vMax, vMax)));
+    assertEq("cmp_self_pre", "0", intToStr(compareVersion(vFull, vFull)));
+    assertTrue("exact_eq_self", versionExactEq(vFull, vFull));
+    assertTrue("match_max_gt", matches(mustParseReq(">2147483646.0.0"), vMax));
+    assertTrue("match_max_lt_false", !matches(mustParseReq(">2147483647"), vMax));
+    assertBadVersion("overflow_patch", "1.0.2147483648");
+
     printLn("semver: all tests passed")
 }

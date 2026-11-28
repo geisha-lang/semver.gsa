@@ -34,7 +34,7 @@ jobs:
         run: |
           sudo rm -f /etc/apt/sources.list.d/microsoft*.list /etc/apt/sources.list.d/azure*.list
           sudo apt-get update
-          sudo apt-get install -y clang lld xz-utils curl ca-certificates
+          sudo apt-get install -y clang lld xz-utils curl ca-certificates z3
 
       - name: Install LLVM/Wasm32 toolchain (macOS)
         if: runner.os == 'macOS'
@@ -45,6 +45,7 @@ jobs:
           brew list llvm >/dev/null 2>&1 || brew install llvm
           brew list lld >/dev/null 2>&1 || brew install lld
           command -v xz >/dev/null 2>&1 || brew install xz
+          command -v z3 >/dev/null 2>&1 || brew install z3
 
       - name: Cache Geisha ${{ env.GEISHA_VERSION }} toolchain
         id: cache-geisha
@@ -74,12 +75,13 @@ jobs:
             echo "/opt/homebrew/opt/lld/bin" >> "$GITHUB_PATH"
           fi
 
-      - name: Format, typecheck, docs, unit tests (dev + release) & JS smoke check
+      - name: Format, typecheck, verify, docs, unit tests (dev + release) & JS smoke check
         env:
           MACOSX_DEPLOYMENT_TARGET: "14.0"
         run: |
           geisha fmt --check
           geisha check
+          geisha verify
           geisha doc semver >/dev/null
           geisha test
           geisha test --release
