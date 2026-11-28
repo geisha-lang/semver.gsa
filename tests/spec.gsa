@@ -297,6 +297,16 @@ def main(): Void = {
     assertMatches("pre_zero_00x_inter", "0.0.x >=0.0.0-alpha", "0.0.0-beta", true);
     assertMatches("pre_zero_eq000_exact_reject", "=0.0.0 >=0.0.0-alpha", "0.0.0-beta", false);
     assertMatches("pre_zero_gt000_strict_reject", ">0.0.0 >=0.0.0-alpha", "0.0.0-beta", false);
+
+    // Unbounded wildcard branch in || union simplifies whole req to * (npm semver@7.7.4 parity)
+    assertMatches("or_any_left_pre_reject", "* || >=2.0.0-alpha", "2.0.0-beta", false);
+    assertMatches("or_any_right_pre_reject", ">=2.0.0-alpha || *", "2.0.0-beta", false);
+    assertMatches("or_any_left_rel_ok", "* || >=2.0.0-alpha", "2.0.0", true);
+    assertMatches("or_ge000_pre_reject", ">=0.0.0 || >=1.0.0-alpha", "1.0.0-beta", false);
+    assertMatches("or_ge0_pre_reject", ">=0 || >=1.0.0-alpha", "1.0.0-beta", false);
+    assertMatches("or_ge000_alpha_star_reject", ">=0.0.0-alpha || *", "0.0.0-beta", false);
+    assertMatches("or_bounded_caret0_pre_ok", "^0 || >=2.0.0-alpha", "2.0.0-beta", true);
+    assertMatches("or_bounded_0x_pre_ok", "0.x || >=2.0.0-alpha", "2.0.0-beta", true);
     assertMatches("pre_partial_ge_12_lo", ">=1.2 >=1.2.0-alpha", "1.2.0-beta", false);
     assertMatches("pre_partial_ge_12_ok", ">=1.2 >=1.2.1-alpha", "1.2.1-beta", true);
     assertMatches("pre_partial_ge_1_lo", ">=1 >=1.0.0-alpha", "1.0.0-beta", false);

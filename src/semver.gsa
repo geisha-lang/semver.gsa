@@ -875,6 +875,35 @@ def matchesBranch(cs: List Comparator, v: Version): Bool = {
     }
 }
 
+def isAnyComparator(c: Comparator): Bool =
+    if (!listIsEmpty(c.pre)) false
+    else match c.op {
+        OpWildcard -> match c.major {
+            None -> true,
+            Some(_) -> false,
+        },
+        OpGreaterEq -> match (c.major, c.minor, c.patch) {
+            (Some(0), None, None) -> true,
+            (Some(0), Some(0), None) -> true,
+            (Some(0), Some(0), Some(0)) -> true,
+            _ -> false,
+        },
+        _ -> false,
+    }
+
+def allAnyComparators(cs: List Comparator): Bool = match cs {
+    Nil -> true,
+    Cons(c, rest) -> isAnyComparator(c) && allAnyComparators(rest),
+}
+
+def isAnyBranch(cs: List Comparator): Bool =
+    !listIsEmpty(cs) && allAnyComparators(cs)
+
+def hasAnyBranch(bs: List (List Comparator)): Bool = match bs {
+    Nil -> false,
+    Cons(b, rest) -> isAnyBranch(b) || hasAnyBranch(rest),
+}
+
 def anyBranchMatches(bs: List (List Comparator), v: Version): Bool = match bs {
     Nil -> false,
     Cons(b, rest) -> matchesBranch(b, v) || anyBranchMatches(rest, v),
@@ -882,7 +911,12 @@ def anyBranchMatches(bs: List (List Comparator), v: Version): Bool = match bs {
 
 /// Return `true` if `v` satisfies the `VersionReq`.
 ///
-/// A pre-release `Version` only matches a branch (`||`-separated comparator set)
-/// when at least one comparator in that branch specifies a pre-release tag on the
-/// exact same `(major, minor, patch)` tuple.
-pub def matches(req: VersionReq, v: Version): Bool = anyBranchMatches(req.branches, v)
+/// Follows npm `semver@7.7.4` semantics:
+/// - If any `||` branch is an unbounded wildcard (`*`, `>=0`, `>=0.0`, `>=0.0.0`), the
+///   entire requirement simplifies to `*` (matching all release versions and rejecting
+///   all pre-release versions).
+/// - Otherwise, a pre-release `Version` only matches a branch when at least one comparator
+///   in that branch specifies a pre-release tag on the exact same `(major, minor, patch)` tuple.
+pub def matches(req: VersionReq, v: Version): Bool =
+    if (hasAnyBranch(req.branches)) listIsEmpty(v.pre) && compareVersion(v, version(0, 0, 0)) >= 0
+    else anyBranchMatches(req.branches, v)
