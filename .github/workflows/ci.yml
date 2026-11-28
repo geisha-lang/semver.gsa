@@ -9,9 +9,6 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
-env:
-  GEISHA_VERSION: v0.3.0
-
 jobs:
   test:
     name: Test (${{ matrix.label }})
@@ -47,23 +44,33 @@ jobs:
           command -v xz >/dev/null 2>&1 || brew install xz
           command -v z3 >/dev/null 2>&1 || brew install z3
 
-      - name: Cache Geisha ${{ env.GEISHA_VERSION }} toolchain
+      - name: Resolve Geisha compiler commit
+        id: geisha-rev
+        run: |
+          SHA="$(git ls-remote https://github.com/geisha-lang/geisha.gsa.git refs/heads/main | awk '{print $1}')"
+          echo "sha=${SHA}" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Geisha toolchain
         id: cache-geisha
         uses: actions/cache@v4
         with:
           path: ~/.geisha
-          key: geisha-semver-${{ env.GEISHA_VERSION }}-${{ matrix.label }}
+          key: geisha-semver-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.geisha-rev.outputs.sha }}
 
-      - name: Install Geisha ${{ env.GEISHA_VERSION }} toolchain
+      - name: Build Geisha toolchain (on cache miss)
         if: steps.cache-geisha.outputs.cache-hit != 'true'
         run: |
-          mkdir -p "$HOME/.geisha"
-          TARBALL="geisha-${GEISHA_VERSION}-${{ matrix.label }}.tar.gz"
-          URL="https://github.com/geisha-lang/geisha.gsa/releases/download/${GEISHA_VERSION}/${TARBALL}"
-          curl -fsSL "$URL" -o "/tmp/${TARBALL}"
-          tar -xzf "/tmp/${TARBALL}" --strip-components=1 -C "$HOME/.geisha"
-          rm -f "/tmp/${TARBALL}"
-          chmod +x "$HOME/.geisha/bin/geisha"
+          if [ -d /opt/homebrew/opt/llvm/bin ]; then
+            export PATH="/opt/homebrew/opt/llvm/bin:/opt/homebrew/opt/lld/bin:$PATH"
+          fi
+          SRC="$(mktemp -d)"
+          git clone --depth 1 https://github.com/geisha-lang/geisha.gsa.git "$SRC"
+          make -C "$SRC" runtime wasm-runtime stage1 stage2
+          mkdir -p "$HOME/.geisha/bin" "$HOME/.geisha/lib"
+          cp "$SRC/build/geisha2" "$HOME/.geisha/bin/geisha"
+          cp "$SRC/build/libgeisha_runtime.a" "$HOME/.geisha/lib/libgeisha_runtime.a"
+          cp "$SRC/build/wasm_rt.o" "$HOME/.geisha/lib/wasm_rt.o"
+          rm -rf "$SRC"
 
       - name: Add Geisha & LLVM to PATH
         run: |
