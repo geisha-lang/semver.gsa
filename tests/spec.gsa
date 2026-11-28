@@ -1,0 +1,299 @@
+use semver.{
+    Version, Op, OpWildcard, Comparator, VersionReq, Show, show,
+    version, versionFull, isPrerelease, formatVersion, compareVersion, versionExactEq,
+    parseVersion, parseComparator, parseVersionReq, formatComparator, formatVersionReq,
+    matchesComparator, matches
+}
+use std.option.None
+use std.result.{Ok, Err}
+use std.str.intToStr
+use sys.io.eprintLn
+use sys.proc.exit
+
+def assertEq(name: String, expected: String, actual: String): Void =
+    if (expected != actual) {
+        eprintLn("FAIL [" + name + "]: expected '" + expected + "', got '" + actual + "'");
+        exit(1)
+    } else ()
+
+def assertTrue(name: String, cond: Bool): Void =
+    if (!cond) {
+        eprintLn("FAIL [" + name + "]: expected true");
+        exit(1)
+    } else ()
+
+def mustParse(s: String): Version = match parseVersion(s) {
+    Ok(v) -> v,
+    Err(e) -> {
+        eprintLn("FAIL [mustParse " + s + "]: " + e);
+        exit(1);
+        version(0, 0, 0)
+    },
+}
+
+def mustParseReq(s: String): VersionReq = match parseVersionReq(s) {
+    Ok(r) -> r,
+    Err(e) -> {
+        eprintLn("FAIL [mustParseReq " + s + "]: " + e);
+        exit(1);
+        VersionReq { branches: Nil }
+    },
+}
+
+def assertBadVersion(name: String, s: String): Void = match parseVersion(s) {
+    Ok(v) -> {
+        eprintLn("FAIL [" + name + "]: expected Err for '" + s + "', got " + show(v));
+        exit(1)
+    },
+    Err(_) -> (),
+}
+
+def assertBadReq(name: String, s: String): Void = match parseVersionReq(s) {
+    Ok(r) -> {
+        eprintLn("FAIL [" + name + "]: expected Err for req '" + s + "', got " + show(r));
+        exit(1)
+    },
+    Err(_) -> (),
+}
+
+def assertChainStrictlyAscending(name: String, vs: List String): Void = match vs {
+    Nil -> (),
+    Cons(_, Nil) -> (),
+    Cons(a, Cons(b, rest)) -> {
+        let va = mustParse(a);
+        let vb = mustParse(b);
+        assertTrue(name + " (" + a + " < " + b + ")", va < vb);
+        assertTrue(name + " (" + b + " > " + a + ")", vb > va);
+        assertTrue(name + " (" + a + " != " + b + ")", va != vb);
+        assertEq(name + " cmp(" + a + "," + b + ")", "-1", intToStr(compareVersion(va, vb)));
+        assertEq(name + " cmp(" + b + "," + a + ")", "1", intToStr(compareVersion(vb, va)));
+        assertChainStrictlyAscending(name, Cons(b, rest))
+    },
+}
+
+def assertMatches(name: String, reqStr: String, verStr: String, expected: Bool): Void = {
+    let req = mustParseReq(reqStr);
+    let v = mustParse(verStr);
+    let actual = matches(req, v);
+    if (actual != expected) {
+        eprintLn("FAIL [" + name + "]: req '" + reqStr + "' vs '" + verStr + "' expected "
+            + (if (expected) "true" else "false") + ", got " + (if (actual) "true" else "false"));
+        exit(1)
+    } else ()
+}
+
+def main(): Void = {
+    // 1. Valid parsing, Show / formatVersion round-trips, and metadata queries
+    let vBasic = mustParse("1.2.3");
+    assertEq("basic_show", "1.2.3", show(vBasic));
+    assertTrue("basic_not_pre", !isPrerelease(vBasic));
+    assertEq("basic_major", "1", intToStr(vBasic.major));
+    assertEq("basic_minor", "2", intToStr(vBasic.minor));
+    assertEq("basic_patch", "3", intToStr(vBasic.patch));
+
+    let vFull = mustParse("1.0.0-alpha.1-rc+20130313144700.001");
+    assertEq("full_show", "1.0.0-alpha.1-rc+20130313144700.001", show(vFull));
+    assertEq("full_fmt", "1.0.0-alpha.1-rc+20130313144700.001", formatVersion(vFull));
+    assertTrue("full_is_pre", isPrerelease(vFull));
+
+    let vZeroPre = mustParse("0.0.0-0.01a.00-foo+001.exp-sha");
+    assertEq("zero_pre_show", "0.0.0-0.01a.00-foo+001.exp-sha", show(vZeroPre));
+
+    // Hyphen inside build metadata with no prerelease must NOT be parsed as prerelease
+    let vBuildHyphen = mustParse("1.0.0+20130313-sha");
+    assertTrue("build_hyphen_not_pre", !isPrerelease(vBuildHyphen));
+    assertEq("build_hyphen_show", "1.0.0+20130313-sha", show(vBuildHyphen));
+    assertTrue("build_hyphen_eq_rel", vBuildHyphen == version(1, 0, 0));
+
+    let vBuilt = versionFull(2, 3, 4, ["beta", "1"], ["sha", "abc"]);
+    assertEq("ctor_show", "2.3.4-beta.1+sha.abc", show(vBuilt));
+
+    // 2. SemVer 2.0.0 §10-11: build metadata ignored in Eq & Ord, exact eq preserved separately
+    let b1 = mustParse("1.0.0-alpha+001");
+    let b2 = mustParse("1.0.0-alpha+20130313144700");
+    let b3 = mustParse("1.0.0-alpha");
+    assertTrue("build_eq_12", b1 == b2);
+    assertTrue("build_eq_13", b1 == b3);
+    assertTrue("build_le_12", b1 <= b2);
+    assertTrue("build_ge_12", b1 >= b2);
+    assertTrue("build_not_lt_12", !(b1 < b2));
+    assertTrue("build_not_gt_12", !(b1 > b2));
+    assertEq("build_cmp_0", "0", intToStr(compareVersion(b1, b2)));
+    assertTrue("build_exact_ne", !versionExactEq(b1, b2));
+    assertTrue("build_exact_eq", versionExactEq(b1, mustParse("1.0.0-alpha+001")));
+
+    // 3. SemVer 2.0.0 §11 official precedence chain
+    assertChainStrictlyAscending("semver_official_chain", [
+        "1.0.0-alpha",
+        "1.0.0-alpha.1",
+        "1.0.0-alpha.beta",
+        "1.0.0-beta",
+        "1.0.0-beta.2",
+        "1.0.0-beta.11",
+        "1.0.0-rc.1",
+        "1.0.0",
+        "2.0.0",
+        "2.1.0",
+        "2.1.1"
+    ]);
+
+    // Numeric vs alphanumeric & huge arbitrary-precision numeric prerelease identifiers
+    assertChainStrictlyAscending("semver_pre_numeric_alpha", [
+        "1.0.0-0",
+        "1.0.0-1",
+        "1.0.0-2",
+        "1.0.0-10",
+        "1.0.0-99999999999999999999",
+        "1.0.0-100000000000000000000",
+        "1.0.0-0a",
+        "1.0.0-A",
+        "1.0.0-a",
+        "1.0.0-alpha",
+        "1.0.0"
+    ]);
+
+    // 4. Malformed version inputs must be strictly rejected
+    assertBadVersion("empty", "");
+    assertBadVersion("spaces", " 1.2.3 ");
+    assertBadVersion("v_prefix", "v1.2.3");
+    assertBadVersion("missing_patch", "1.2");
+    assertBadVersion("missing_minor", "1");
+    assertBadVersion("extra_segment", "1.2.3.4");
+    assertBadVersion("leading_zero_major", "01.2.3");
+    assertBadVersion("leading_zero_minor", "1.02.3");
+    assertBadVersion("leading_zero_patch", "1.2.03");
+    assertBadVersion("negative_major", "-1.2.3");
+    assertBadVersion("plus_major", "+1.2.3");
+    assertBadVersion("empty_pre", "1.2.3-");
+    assertBadVersion("empty_pre_before_build", "1.2.3-+build");
+    assertBadVersion("empty_pre_seg", "1.2.3-alpha..1");
+    assertBadVersion("leading_dot_pre", "1.2.3-.alpha");
+    assertBadVersion("trailing_dot_pre", "1.2.3-alpha.");
+    assertBadVersion("leading_zero_num_pre", "1.2.3-01");
+    assertBadVersion("leading_zero_num_pre2", "1.2.3-alpha.01");
+    assertBadVersion("bad_char_pre", "1.2.3-alpha_1");
+    assertBadVersion("empty_build", "1.2.3+");
+    assertBadVersion("empty_build_after_pre", "1.2.3-alpha+");
+    assertBadVersion("empty_build_seg", "1.2.3+build..1");
+    assertBadVersion("trailing_dot_build", "1.2.3+build.");
+    assertBadVersion("bad_char_build", "1.2.3+build_1");
+    assertBadVersion("double_plus", "1.2.3+a+b");
+    assertBadVersion("overflow_major", "999999999999.0.0");
+
+    // 5. Caret (^) boundaries including ^0.x and ^0.0.x
+    assertMatches("caret_1_exact", "^1.2.3", "1.2.3", true);
+    assertMatches("caret_1_patch", "^1.2.3", "1.2.9", true);
+    assertMatches("caret_1_minor", "^1.2.3", "1.9.0", true);
+    assertMatches("caret_1_below", "^1.2.3", "1.2.2", false);
+    assertMatches("caret_1_next_maj", "^1.2.3", "2.0.0", false);
+
+    assertMatches("caret_02_exact", "^0.2.3", "0.2.3", true);
+    assertMatches("caret_02_patch", "^0.2.3", "0.2.9", true);
+    assertMatches("caret_02_below", "^0.2.3", "0.2.2", false);
+    assertMatches("caret_02_next_min", "^0.2.3", "0.3.0", false);
+
+    assertMatches("caret_003_exact", "^0.0.3", "0.0.3", true);
+    assertMatches("caret_003_below", "^0.0.3", "0.0.2", false);
+    assertMatches("caret_003_above", "^0.0.3", "0.0.4", false);
+
+    assertMatches("caret_000_exact", "^0.0.0", "0.0.0", true);
+    assertMatches("caret_000_above", "^0.0.0", "0.0.1", false);
+
+    assertMatches("caret_partial_02", "^0.2", "0.2.0", true);
+    assertMatches("caret_partial_02_hi", "^0.2", "0.2.9", true);
+    assertMatches("caret_partial_02_out", "^0.2", "0.3.0", false);
+    assertMatches("caret_partial_00", "^0.0", "0.0.5", true);
+    assertMatches("caret_partial_00_out", "^0.0", "0.1.0", false);
+    assertMatches("caret_partial_0", "^0", "0.9.9", true);
+    assertMatches("caret_partial_0_out", "^0", "1.0.0", false);
+    assertMatches("caret_partial_1", "^1", "1.5.2", true);
+    assertMatches("caret_partial_1_out", "^1", "2.0.0", false);
+
+    // 6. Tilde (~) boundaries
+    assertMatches("tilde_123_exact", "~1.2.3", "1.2.3", true);
+    assertMatches("tilde_123_hi", "~1.2.3", "1.2.99", true);
+    assertMatches("tilde_123_lo", "~1.2.3", "1.2.2", false);
+    assertMatches("tilde_123_next_min", "~1.2.3", "1.3.0", false);
+    assertMatches("tilde_12", "~1.2", "1.2.0", true);
+    assertMatches("tilde_12_out", "~1.2", "1.3.0", false);
+    assertMatches("tilde_1", "~1", "1.9.9", true);
+    assertMatches("tilde_1_out", "~1", "2.0.0", false);
+    assertMatches("tilde_003", "~0.0.3", "0.0.9", true);
+    assertMatches("tilde_003_out", "~0.0.3", "0.1.0", false);
+
+    // 7. Exact, inequalities, wildcards, conjunctions, and || disjunctions
+    assertMatches("eq_exact", "=1.2.3", "1.2.3", true);
+    assertMatches("eq_exact_build", "=1.2.3", "1.2.3+build.9", true);
+    assertMatches("eq_exact_no", "=1.2.3", "1.2.4", false);
+    assertMatches("bare_exact", "1.2.3", "1.2.3", true);
+    assertMatches("bare_exact_no", "1.2.3", "1.2.4", false);
+
+    assertMatches("range_comma_in", ">=1.0.0, <2.0.0", "1.5.0", true);
+    assertMatches("range_comma_lo", ">=1.0.0, <2.0.0", "1.0.0", true);
+    assertMatches("range_comma_hi", ">=1.0.0, <2.0.0", "2.0.0", false);
+    assertMatches("range_comma_below", ">=1.0.0, <2.0.0", "0.9.9", false);
+    assertMatches("range_space_in", ">= 1.0.0 < 2.0.0", "1.2.3", true);
+
+    assertMatches("wild_all", "*", "0.0.0", true);
+    assertMatches("wild_all_hi", "*", "99.88.77", true);
+    assertMatches("wild_1", "1.*", "1.0.0", true);
+    assertMatches("wild_1_hi", "1.*", "1.99.0", true);
+    assertMatches("wild_1_out", "1.*", "2.0.0", false);
+    assertMatches("wild_12_in", "1.2.*", "1.2.0", true);
+    assertMatches("wild_12_hi", "1.2.*", "1.2.99", true);
+    assertMatches("wild_12_out", "1.2.*", "1.3.0", false);
+    assertMatches("wild_12_x", "1.2.x", "1.2.5", true);
+
+    assertMatches("or_first", "^1.2.0 || ^2.0.0", "1.5.0", true);
+    assertMatches("or_second", "^1.2.0 || ^2.0.0", "2.3.1", true);
+    assertMatches("or_neither", "^1.2.0 || ^2.0.0", "3.0.0", false);
+    assertMatches("or_compound", ">=1.0.0, <1.5.0 || >=2.0.0, <2.2.0", "1.4.9", true);
+    assertMatches("or_compound_gap", ">=1.0.0, <1.5.0 || >=2.0.0, <2.2.0", "1.6.0", false);
+    assertMatches("or_compound_b2", ">=1.0.0, <1.5.0 || >=2.0.0, <2.2.0", "2.1.0", true);
+
+    // 8. Prerelease matching boundaries (only matches on same (major, minor, patch))
+    assertMatches("pre_star_reject", "*", "1.0.0-alpha.1", false);
+    assertMatches("pre_range_reject", ">=1.0.0, <2.0.0", "1.2.3-alpha.1", false);
+    assertMatches("pre_upper_reject", ">=1.0.0, <2.0.0", "2.0.0-alpha.1", false);
+    assertMatches("pre_same_tuple_ok", "^1.2.3-beta.2", "1.2.3-beta.4", true);
+    assertMatches("pre_same_tuple_lo", "^1.2.3-beta.2", "1.2.3-beta.1", false);
+    assertMatches("pre_same_tuple_rel", "^1.2.3-beta.2", "1.2.3", true);
+    assertMatches("pre_diff_tuple_no", "^1.2.3-beta.2", "1.2.4-beta.2", false);
+    assertMatches("pre_next_rel_ok", "^1.2.3-beta.2", "1.2.4", true);
+    assertMatches("pre_compound_same_lo", ">=1.0.0-alpha.1, <2.0.0", "1.0.0-alpha.2", true);
+    assertMatches("pre_compound_diff_mid", ">=1.0.0-alpha.1, <2.0.0", "1.1.0-alpha.1", false);
+    assertMatches("pre_compound_diff_hi", ">=1.0.0-alpha.1, <2.0.0", "2.0.0-alpha.1", false);
+    assertMatches("pre_compound_same_hi", ">=1.0.0-alpha.1, <2.0.0-beta.1", "2.0.0-alpha.1", true);
+    assertMatches("pre_or_branch", "^1.0.0 || ^2.0.0-alpha.1", "2.0.0-alpha.2", true);
+    assertMatches("pre_or_branch_diff", "^1.0.0 || ^2.0.0-alpha.1", "1.0.0-alpha.1", false);
+
+    // Single comparator API & Show formatting
+    let comp = match parseComparator("^1.2.3") {
+        Ok(c) -> c,
+        Err(e) -> { eprintLn(e); exit(1); Comparator { op: OpWildcard, major: None, minor: None, patch: None, pre: Nil } },
+    };
+    assertEq("comp_show", "^1.2.3", show(comp));
+    assertEq("comp_fmt", "^1.2.3", formatComparator(comp));
+    assertTrue("comp_match", matchesComparator(comp, mustParse("1.5.0")));
+    assertTrue("comp_pre_reject", !matchesComparator(comp, mustParse("1.5.0-alpha.1")));
+    assertEq("req_show", ">=1.0.0, <2.0.0 || ^3.0.0", formatVersionReq(mustParseReq(">=1.0.0, <2.0.0 || ^3.0.0")));
+
+    // 9. Malformed version requirements must be rejected
+    assertBadReq("req_empty", "");
+    assertBadReq("req_spaces", "   ");
+    assertBadReq("req_leading_or", "|| ^1.0.0");
+    assertBadReq("req_trailing_or", "^1.0.0 ||");
+    assertBadReq("req_empty_or", "^1.0.0 || || ^2.0.0");
+    assertBadReq("req_trailing_comma", ">=1.0.0,");
+    assertBadReq("req_leading_comma", ", >=1.0.0");
+    assertBadReq("req_dangling_op", ">=");
+    assertBadReq("req_dup_op", ">>1.0.0");
+    assertBadReq("req_op_star", ">=*");
+    assertBadReq("req_op_wild", "^1.2.*");
+    assertBadReq("req_bad_wild", "1.*.3");
+    assertBadReq("req_leading_zero", "^01.2.3");
+    assertBadReq("req_partial_pre", "^1.2-alpha.1");
+    assertBadReq("req_wild_pre", "1.2.*-alpha.1");
+
+    printLn("semver: all tests passed")
+}

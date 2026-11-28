@@ -1,0 +1,834 @@
+// Pure-Geisha Semantic Versioning 2.0.0 parser, comparator, and version range matcher (`semver`).
+// Strictly follows SemVer 2.0.0 (https://semver.org/spec/v2.0.0.html) §1-§11 and
+// Cargo / npm version requirement semantics.
+
+use std.option.{Option, Some, None}
+use std.result.{Result, Ok, Err}
+use std.list.{listIsEmpty, listRev}
+use std.char.{isDigitByte, isAlphaNumByte, isSpaceByte}
+use std.buf.{bufNew, bufPushByte, bufPushStr, bufToString}
+use std.str.{intToStr, strJoin}
+
+// ============================================================================
+// Core types & concepts
+// ============================================================================
+
+/// Convert a value to its canonical string representation.
+pub concept Show a {
+    show: a -> String
+}
+
+/// A parsed Semantic Versioning 2.0.0 version (`major.minor.patch[-pre][+build]`).
+///
+/// Equality (`Eq`) and ordering (`Ord`) follow SemVer 2.0.0 §10–11:
+/// build metadata is ignored when comparing versions or checking precedence equality.
+pub data Version {
+    major: Int,
+    minor: Int,
+    patch: Int,
+    pre: List String,
+    build: List String,
+}
+
+/// Comparison operator for a `Comparator` in a `VersionReq`.
+pub data Op {
+    OpExact,
+    OpGreater,
+    OpGreaterEq,
+    OpLess,
+    OpLessEq,
+    OpTilde,
+    OpCaret,
+    OpWildcard,
+}
+
+/// A single version constraint comparator (e.g. `^1.2.3`, `>=1.0.0`, `1.2.*`, `*`).
+pub data Comparator {
+    op: Op,
+    major: Option Int,
+    minor: Option Int,
+    patch: Option Int,
+    pre: List String,
+}
+
+/// A version requirement expressed in disjunctive normal form (`||` of AND-combined comparators).
+///
+/// A `Version` matches a `VersionReq` if it matches at least one inner comparator list.
+pub data VersionReq {
+    branches: List (List Comparator),
+}
+
+// ============================================================================
+// Version constructors & queries
+// ============================================================================
+
+/// Construct a release `Version` with empty pre-release and build metadata.
+pub def version(major: Int, minor: Int, patch: Int): Version =
+    Version { major: major, minor: minor, patch: patch, pre: Nil, build: Nil }
+
+/// Construct a `Version` with explicit pre-release and build metadata identifier lists.
+pub def versionFull(major: Int, minor: Int, patch: Int, pre: List String, build: List String): Version =
+    Version { major: major, minor: minor, patch: patch, pre: pre, build: build }
+
+/// Return `true` if `v` has one or more pre-release identifiers.
+pub def isPrerelease(v: Version): Bool = !listIsEmpty(v.pre)
+
+/// Format a `Version` in canonical SemVer 2.0.0 form (`major.minor.patch[-pre][+build]`).
+pub def formatVersion(v: Version): String = {
+    let b = bufNew();
+    bufPushStr(b, intToStr(v.major));
+    bufPushByte(b, 46);
+    bufPushStr(b, intToStr(v.minor));
+    bufPushByte(b, 46);
+    bufPushStr(b, intToStr(v.patch));
+    if (!listIsEmpty(v.pre)) {
+        bufPushByte(b, 45);
+        bufPushStr(b, strJoin(v.pre, "."))
+    } else ();
+    if (!listIsEmpty(v.build)) {
+        bufPushByte(b, 43);
+        bufPushStr(b, strJoin(v.build, "."))
+    } else ();
+    bufToString(b)
+}
+
+// ============================================================================
+// Comparison & equality (SemVer 2.0.0 §10–11)
+// ============================================================================
+
+def isAllDigits(s: String): Bool = {
+    let n = strLen(s);
+    if (n == 0) false
+    else {
+        let i = cellNew(0);
+        let ok = cellNew(true);
+        while (cellGet(i) < n && cellGet(ok)) {
+            if (!isDigitByte(strByteAt(s, cellGet(i)))) cellSet(ok, false) else ();
+            cellSet(i, cellGet(i) + 1)
+        };
+        cellGet(ok)
+    }
+}
+
+def stripLeadingZeros(s: String): String = {
+    let n = strLen(s);
+    let i = cellNew(0);
+    while (cellGet(i) + 1 < n && strByteAt(s, cellGet(i)) == 48) {
+        cellSet(i, cellGet(i) + 1)
+    };
+    if (cellGet(i) == 0) s else strSlice(s, cellGet(i), n)
+}
+
+def compareAscii(a: String, b: String): Int = {
+    let na = strLen(a);
+    let nb = strLen(b);
+    let lim = if (na < nb) na else nb;
+    let i = cellNew(0);
+    let res = cellNew(0);
+    while (cellGet(i) < lim && cellGet(res) == 0) {
+        let ba = strByteAt(a, cellGet(i));
+        let bb = strByteAt(b, cellGet(i));
+        if (ba < bb) cellSet(res, -1)
+        else if (ba > bb) cellSet(res, 1)
+        else ();
+        cellSet(i, cellGet(i) + 1)
+    };
+    if (cellGet(res) != 0) cellGet(res)
+    else if (na < nb) -1
+    else if (na > nb) 1
+    else 0
+}
+
+def compareNumericStrings(a: String, b: String): Int = {
+    let sa = stripLeadingZeros(a);
+    let sb = stripLeadingZeros(b);
+    let la = strLen(sa);
+    let lb = strLen(sb);
+    if (la < lb) -1
+    else if (la > lb) 1
+    else compareAscii(sa, sb)
+}
+
+def comparePreIdent(a: String, b: String): Int = {
+    let aNum = isAllDigits(a);
+    let bNum = isAllDigits(b);
+    if (aNum && bNum) compareNumericStrings(a, b)
+    else if (aNum && !bNum) -1
+    else if (!aNum && bNum) 1
+    else compareAscii(a, b)
+}
+
+def comparePreList(xs: List String, ys: List String): Int = match (xs, ys) {
+    (Nil, Nil) -> 0,
+    (Nil, Cons(_, _)) -> -1,
+    (Cons(_, _), Nil) -> 1,
+    (Cons(x, xr), Cons(y, yr)) -> {
+        let c = comparePreIdent(x, y);
+        if (c != 0) c else comparePreList(xr, yr)
+    },
+}
+
+/// Compare two `Version` values according to SemVer 2.0.0 §11 precedence rules.
+///
+/// Returns `-1` if `a < b`, `0` if `a` and `b` have equal precedence (ignoring `build`),
+/// and `1` if `a > b`.
+pub def compareVersion(a: Version, b: Version): Int =
+    if (a.major < b.major) -1
+    else if (a.major > b.major) 1
+    else if (a.minor < b.minor) -1
+    else if (a.minor > b.minor) 1
+    else if (a.patch < b.patch) -1
+    else if (a.patch > b.patch) 1
+    else match (a.pre, b.pre) {
+        (Nil, Nil) -> 0,
+        (Nil, Cons(_, _)) -> 1,
+        (Cons(_, _), Nil) -> -1,
+        (pa, pb) -> comparePreList(pa, pb),
+    }
+
+def strListEq(xs: List String, ys: List String): Bool = match (xs, ys) {
+    (Nil, Nil) -> true,
+    (Cons(x, xr), Cons(y, yr)) -> x == y && strListEq(xr, yr),
+    _ -> false,
+}
+
+/// Return `true` if `a` and `b` are strictly identical including build metadata.
+pub def versionExactEq(a: Version, b: Version): Bool =
+    a.major == b.major
+        && a.minor == b.minor
+        && a.patch == b.patch
+        && strListEq(a.pre, b.pre)
+        && strListEq(a.build, b.build)
+
+pub instance Eq Version {
+    def eq(a: Version, b: Version): Bool = compareVersion(a, b) == 0
+}
+
+pub instance Ord Version {
+    def compare(a: Version, b: Version): Int = compareVersion(a, b)
+}
+
+pub instance Show Version {
+    def show(v: Version): String = formatVersion(v)
+}
+
+// ============================================================================
+// Strict SemVer 2.0.0 parsing
+// ============================================================================
+
+def isIdentByte(b: Int): Bool = isAlphaNumByte(b) || b == 45
+
+def parseNonNegNoLeadingZero(s: String, label: String): Result Int String = {
+    let n = strLen(s);
+    if (n == 0) Err("empty " + label + " component")
+    else if (n > 1 && strByteAt(s, 0) == 48) Err("leading zero in " + label + " component: '" + s + "'")
+    else {
+        let i = cellNew(0);
+        let acc = cellNew(0);
+        let err = cellNew("");
+        while (cellGet(i) < n && strLen(cellGet(err)) == 0) {
+            let b = strByteAt(s, cellGet(i));
+            if (!isDigitByte(b)) {
+                cellSet(err, "invalid character in " + label + " component: '" + s + "'")
+            } else {
+                let d = b - 48;
+                let cur = cellGet(acc);
+                if (cur > (2147483647 - d) / 10) {
+                    cellSet(err, label + " component overflows 32-bit Int: '" + s + "'")
+                } else {
+                    cellSet(acc, cur * 10 + d)
+                }
+            };
+            cellSet(i, cellGet(i) + 1)
+        };
+        if (strLen(cellGet(err)) > 0) Err(cellGet(err))
+        else Ok(cellGet(acc))
+    }
+}
+
+def splitDotStrict(s: String, kind: String): Result (List String) String = {
+    let n = strLen(s);
+    if (n == 0) Err("empty " + kind + " section")
+    else {
+        let i = cellNew(0);
+        let start = cellNew(0);
+        let parts = cellNew(Nil);
+        let err = cellNew("");
+        while (cellGet(i) <= n && strLen(cellGet(err)) == 0) {
+            let atEnd = cellGet(i) == n;
+            let isDot = if (atEnd) true else strByteAt(s, cellGet(i)) == 46;
+            if (isDot) {
+                let segLen = cellGet(i) - cellGet(start);
+                if (segLen == 0) {
+                    cellSet(err, "empty identifier in " + kind)
+                } else {
+                    let seg = strSlice(s, cellGet(start), cellGet(i));
+                    cellSet(parts, Cons(seg, cellGet(parts)));
+                    cellSet(start, cellGet(i) + 1)
+                }
+            } else ();
+            cellSet(i, cellGet(i) + 1)
+        };
+        if (strLen(cellGet(err)) > 0) Err(cellGet(err))
+        else Ok(listRev(cellGet(parts)))
+    }
+}
+
+def validateIdentChars(seg: String, kind: String): Result Void String = {
+    let n = strLen(seg);
+    let i = cellNew(0);
+    let ok = cellNew(true);
+    while (cellGet(i) < n && cellGet(ok)) {
+        if (!isIdentByte(strByteAt(seg, cellGet(i)))) cellSet(ok, false) else ();
+        cellSet(i, cellGet(i) + 1)
+    };
+    if (cellGet(ok)) Ok(())
+    else Err("invalid character in " + kind + " identifier: '" + seg + "'")
+}
+
+def validatePreIdents(xs: List String): Result (List String) String = match xs {
+    Nil -> Ok(Nil),
+    Cons(seg, rest) -> {
+        let _ = validateIdentChars(seg, "prerelease")?;
+        if (isAllDigits(seg) && strLen(seg) > 1 && strByteAt(seg, 0) == 48) {
+            Err("leading zero in numeric prerelease identifier: '" + seg + "'")
+        } else {
+            let tail = validatePreIdents(rest)?;
+            Ok(Cons(seg, tail))
+        }
+    },
+}
+
+def validateBuildIdents(xs: List String): Result (List String) String = match xs {
+    Nil -> Ok(Nil),
+    Cons(seg, rest) -> {
+        let _ = validateIdentChars(seg, "build metadata")?;
+        let tail = validateBuildIdents(rest)?;
+        Ok(Cons(seg, tail))
+    },
+}
+
+def findFirstByte(s: String, target: Int, from: Int): Int = {
+    let n = strLen(s);
+    let i = cellNew(from);
+    let found = cellNew(-1);
+    while (cellGet(i) < n && cellGet(found) == -1) {
+        if (strByteAt(s, cellGet(i)) == target) cellSet(found, cellGet(i)) else ();
+        cellSet(i, cellGet(i) + 1)
+    };
+    cellGet(found)
+}
+
+def parsePreSection(raw: String): Result (List String) String = {
+    let parts = splitDotStrict(raw, "prerelease")?;
+    validatePreIdents(parts)
+}
+
+def parseBuildSection(raw: String): Result (List String) String = {
+    let parts = splitDotStrict(raw, "build metadata")?;
+    validateBuildIdents(parts)
+}
+
+/// Strictly parse a SemVer 2.0.0 version string (`major.minor.patch[-pre][+build]`).
+///
+/// Rejects leading zeros (`01.2.3`, `1.0.0-01`), missing or extra version core segments
+/// (`1.2`, `1.2.3.4`), empty pre-release or build segments (`1.0.0-`, `1.0.0+`, `1.0.0-a..b`),
+/// leading/trailing whitespace, `v` prefixes, and illegal characters.
+pub def parseVersion(input: String): Result Version String = {
+    let n = strLen(input);
+    if (n == 0) Err("empty version string")
+    else {
+        let plusIdx = findFirstByte(input, 43, 0);
+        let mainAndPre = if (plusIdx >= 0) strSlice(input, 0, plusIdx) else input;
+        let buildRes = if (plusIdx >= 0) {
+            parseBuildSection(strSlice(input, plusIdx + 1, n))
+        } else Ok(Nil);
+        let build = buildRes?;
+
+        let dashIdx = findFirstByte(mainAndPre, 45, 0);
+        let coreStr = if (dashIdx >= 0) strSlice(mainAndPre, 0, dashIdx) else mainAndPre;
+        let preRes = if (dashIdx >= 0) {
+            parsePreSection(strSlice(mainAndPre, dashIdx + 1, strLen(mainAndPre)))
+        } else Ok(Nil);
+        let pre = preRes?;
+
+        let coreParts = splitDotStrict(coreStr, "version core")?;
+        match coreParts {
+            Cons(majS, Cons(minS, Cons(patS, Nil))) -> {
+                let maj = parseNonNegNoLeadingZero(majS, "major")?;
+                let min = parseNonNegNoLeadingZero(minS, "minor")?;
+                let pat = parseNonNegNoLeadingZero(patS, "patch")?;
+                Ok(Version { major: maj, minor: min, patch: pat, pre: pre, build: build })
+            },
+            _ -> Err("version core must have exactly three dot-separated numbers (major.minor.patch): '" + coreStr + "'"),
+        }
+    }
+}
+
+// ============================================================================
+// Formatting for Comparator and VersionReq
+// ============================================================================
+
+def opPrefix(op: Op): String = match op {
+    OpExact -> "=",
+    OpGreater -> ">",
+    OpGreaterEq -> ">=",
+    OpLess -> "<",
+    OpLessEq -> "<=",
+    OpTilde -> "~",
+    OpCaret -> "^",
+    OpWildcard -> "",
+}
+
+/// Format a `Comparator` as a canonical constraint string.
+pub def formatComparator(c: Comparator): String = match c.op {
+    OpWildcard -> match (c.major, c.minor) {
+        (None, _) -> "*",
+        (Some(maj), None) -> intToStr(maj) + ".*",
+        (Some(maj), Some(min)) -> intToStr(maj) + "." + intToStr(min) + ".*",
+    },
+    _ -> {
+        let b = bufNew();
+        bufPushStr(b, opPrefix(c.op));
+        match c.major {
+            Some(maj) -> bufPushStr(b, intToStr(maj)),
+            None -> (),
+        };
+        match c.minor {
+            Some(min) -> {
+                bufPushByte(b, 46);
+                bufPushStr(b, intToStr(min))
+            },
+            None -> (),
+        };
+        match c.patch {
+            Some(pat) -> {
+                bufPushByte(b, 46);
+                bufPushStr(b, intToStr(pat))
+            },
+            None -> (),
+        };
+        if (!listIsEmpty(c.pre)) {
+            bufPushByte(b, 45);
+            bufPushStr(b, strJoin(c.pre, "."))
+        } else ();
+        bufToString(b)
+    },
+}
+
+def formatComparatorList(cs: List Comparator): String = match cs {
+    Nil -> "*",
+    Cons(c, Nil) -> formatComparator(c),
+    Cons(c, rest) -> formatComparator(c) + ", " + formatComparatorList(rest),
+}
+
+def formatBranches(bs: List (List Comparator)): String = match bs {
+    Nil -> "",
+    Cons(b, Nil) -> formatComparatorList(b),
+    Cons(b, rest) -> formatComparatorList(b) + " || " + formatBranches(rest),
+}
+
+/// Format a `VersionReq` as a canonical range expression.
+pub def formatVersionReq(req: VersionReq): String = formatBranches(req.branches)
+
+pub instance Show Comparator {
+    def show(c: Comparator): String = formatComparator(c)
+}
+
+pub instance Show VersionReq {
+    def show(req: VersionReq): String = formatVersionReq(req)
+}
+
+// ============================================================================
+// VersionReq & Comparator parsing
+// ============================================================================
+
+def isWildcardToken(s: String): Bool = s == "*" || s == "x" || s == "X"
+
+def trimSpaces(s: String): String = {
+    let n = strLen(s);
+    let l = cellNew(0);
+    while (cellGet(l) < n && isSpaceByte(strByteAt(s, cellGet(l)))) {
+        cellSet(l, cellGet(l) + 1)
+    };
+    let r = cellNew(n);
+    while (cellGet(r) > cellGet(l) && isSpaceByte(strByteAt(s, cellGet(r) - 1))) {
+        cellSet(r, cellGet(r) - 1)
+    };
+    strSlice(s, cellGet(l), cellGet(r))
+}
+
+def splitOrBranches(s: String): List String = {
+    let n = strLen(s);
+    let i = cellNew(0);
+    let start = cellNew(0);
+    let acc = cellNew(Nil);
+    while (cellGet(i) < n) {
+        if (cellGet(i) + 1 < n && strByteAt(s, cellGet(i)) == 124 && strByteAt(s, cellGet(i) + 1) == 124) {
+            cellSet(acc, Cons(strSlice(s, cellGet(start), cellGet(i)), cellGet(acc)));
+            cellSet(i, cellGet(i) + 2);
+            cellSet(start, cellGet(i))
+        } else {
+            cellSet(i, cellGet(i) + 1)
+        }
+    };
+    cellSet(acc, Cons(strSlice(s, cellGet(start), n), cellGet(acc)));
+    listRev(cellGet(acc))
+}
+
+def isOpStartByte(b: Int): Bool =
+    b == 61 || b == 62 || b == 60 || b == 126 || b == 94
+
+/// Parse a single comparator token (e.g. `^1.2.3`, `~1.2`, `>=1.0.0`, `=1.2.3`, `*`, `1.2.*`).
+pub def parseComparator(raw: String): Result Comparator String = {
+    let s = trimSpaces(raw);
+    let n = strLen(s);
+    if (n == 0) Err("empty comparator")
+    else {
+        let b0 = strByteAt(s, 0);
+        let b1 = if (n > 1) strByteAt(s, 1) else 0;
+        let (hasExplicitOp, op, restStart) =
+            if (b0 == 62 && b1 == 61) (true, OpGreaterEq, 2)
+            else if (b0 == 60 && b1 == 61) (true, OpLessEq, 2)
+            else if (b0 == 62) (true, OpGreater, 1)
+            else if (b0 == 60) (true, OpLess, 1)
+            else if (b0 == 61) (true, OpExact, 1)
+            else if (b0 == 126) (true, OpTilde, 1)
+            else if (b0 == 94) (true, OpCaret, 1)
+            else (false, OpExact, 0);
+
+        let body = trimSpaces(strSlice(s, restStart, n));
+        let bn = strLen(body);
+        if (bn == 0) Err("missing version after operator in comparator: '" + s + "'")
+        else if (isOpStartByte(strByteAt(body, 0))) Err("duplicate operator in comparator: '" + s + "'")
+        else if (isWildcardToken(body)) {
+            if (hasExplicitOp) Err("wildcard '*' cannot be combined with operator in comparator: '" + s + "'")
+            else Ok(Comparator { op: OpWildcard, major: None, minor: None, patch: None, pre: Nil })
+        } else {
+            let plusIdx = findFirstByte(body, 43, 0);
+            let mainAndPre = if (plusIdx >= 0) strSlice(body, 0, plusIdx) else body;
+            let buildRes = if (plusIdx >= 0) {
+                parseBuildSection(strSlice(body, plusIdx + 1, bn))
+            } else Ok(Nil);
+            let _ = buildRes?;
+
+            let dashIdx = findFirstByte(mainAndPre, 45, 0);
+            let coreStr = if (dashIdx >= 0) strSlice(mainAndPre, 0, dashIdx) else mainAndPre;
+            let preRes = if (dashIdx >= 0) {
+                parsePreSection(strSlice(mainAndPre, dashIdx + 1, strLen(mainAndPre)))
+            } else Ok(Nil);
+            let pre = preRes?;
+
+            let parts = splitDotStrict(coreStr, "comparator version")?;
+            match parts {
+                Cons(majS, Nil) -> {
+                    if (!listIsEmpty(pre) || plusIdx >= 0) {
+                        Err("prerelease/build metadata requires major.minor.patch: '" + s + "'")
+                    } else if (isWildcardToken(majS)) {
+                        if (hasExplicitOp) Err("wildcard cannot be combined with operator: '" + s + "'")
+                        else Ok(Comparator { op: OpWildcard, major: None, minor: None, patch: None, pre: Nil })
+                    } else {
+                        let maj = parseNonNegNoLeadingZero(majS, "major")?;
+                        Ok(Comparator { op: op, major: Some(maj), minor: None, patch: None, pre: Nil })
+                    }
+                },
+                Cons(majS, Cons(minS, Nil)) -> {
+                    if (!listIsEmpty(pre) || plusIdx >= 0) {
+                        Err("prerelease/build metadata requires major.minor.patch: '" + s + "'")
+                    } else if (isWildcardToken(majS)) {
+                        Err("invalid wildcard placement in comparator: '" + s + "'")
+                    } else {
+                        let maj = parseNonNegNoLeadingZero(majS, "major")?;
+                        if (isWildcardToken(minS)) {
+                            if (hasExplicitOp) Err("wildcard cannot be combined with operator: '" + s + "'")
+                            else Ok(Comparator { op: OpWildcard, major: Some(maj), minor: None, patch: None, pre: Nil })
+                        } else {
+                            let min = parseNonNegNoLeadingZero(minS, "minor")?;
+                            Ok(Comparator { op: op, major: Some(maj), minor: Some(min), patch: None, pre: Nil })
+                        }
+                    }
+                },
+                Cons(majS, Cons(minS, Cons(patS, Nil))) -> {
+                    if (isWildcardToken(majS) || isWildcardToken(minS)) {
+                        Err("invalid wildcard placement in comparator: '" + s + "'")
+                    } else {
+                        let maj = parseNonNegNoLeadingZero(majS, "major")?;
+                        let min = parseNonNegNoLeadingZero(minS, "minor")?;
+                        if (isWildcardToken(patS)) {
+                            if (hasExplicitOp || !listIsEmpty(pre) || plusIdx >= 0) {
+                                Err("wildcard cannot be combined with operator or prerelease/build: '" + s + "'")
+                            } else {
+                                Ok(Comparator { op: OpWildcard, major: Some(maj), minor: Some(min), patch: None, pre: Nil })
+                            }
+                        } else {
+                            let pat = parseNonNegNoLeadingZero(patS, "patch")?;
+                            Ok(Comparator { op: op, major: Some(maj), minor: Some(min), patch: Some(pat), pre: pre })
+                        }
+                    }
+                },
+                _ -> Err("too many version segments in comparator: '" + s + "'"),
+            }
+        }
+    }
+}
+
+def splitCommaStrict(s: String): Result (List String) String = {
+    let n = strLen(s);
+    let i = cellNew(0);
+    let start = cellNew(0);
+    let acc = cellNew(Nil);
+    let err = cellNew("");
+    while (cellGet(i) <= n && strLen(cellGet(err)) == 0) {
+        let atEnd = cellGet(i) == n;
+        let isComma = if (atEnd) true else strByteAt(s, cellGet(i)) == 44;
+        if (isComma) {
+            let seg = trimSpaces(strSlice(s, cellGet(start), cellGet(i)));
+            if (strLen(seg) == 0) {
+                cellSet(err, "empty comparator around ',' in version requirement")
+            } else {
+                cellSet(acc, Cons(seg, cellGet(acc)));
+                cellSet(start, cellGet(i) + 1)
+            }
+        } else ();
+        cellSet(i, cellGet(i) + 1)
+    };
+    if (strLen(cellGet(err)) > 0) Err(cellGet(err))
+    else Ok(listRev(cellGet(acc)))
+}
+
+def splitSpaceTokens(s: String): List String = {
+    let n = strLen(s);
+    let i = cellNew(0);
+    let acc = cellNew(Nil);
+    while (cellGet(i) < n) {
+        while (cellGet(i) < n && isSpaceByte(strByteAt(s, cellGet(i)))) {
+            cellSet(i, cellGet(i) + 1)
+        };
+        let start = cellGet(i);
+        while (cellGet(i) < n && !isSpaceByte(strByteAt(s, cellGet(i)))) {
+            cellSet(i, cellGet(i) + 1)
+        };
+        if (cellGet(i) > start) {
+            cellSet(acc, Cons(strSlice(s, start, cellGet(i)), cellGet(acc)))
+        } else ()
+    };
+    listRev(cellGet(acc))
+}
+
+def isPureOpToken(tok: String): Bool =
+    tok == "=" || tok == ">" || tok == ">=" || tok == "<" || tok == "<=" || tok == "~" || tok == "^"
+
+def mergeOpTokens(toks: List String): Result (List String) String = match toks {
+    Nil -> Ok(Nil),
+    Cons(t, rest) -> {
+        if (isPureOpToken(t)) {
+            match rest {
+                Nil -> Err("dangling operator '" + t + "' in version requirement"),
+                Cons(v, tail) -> {
+                    if (isPureOpToken(v)) Err("consecutive operators '" + t + " " + v + "' in version requirement")
+                    else {
+                        let more = mergeOpTokens(tail)?;
+                        Ok(Cons(t + v, more))
+                    }
+                },
+            }
+        } else {
+            let more = mergeOpTokens(rest)?;
+            Ok(Cons(t, more))
+        }
+    },
+}
+
+def parseComparatorTokens(toks: List String): Result (List Comparator) String = match toks {
+    Nil -> Ok(Nil),
+    Cons(t, rest) -> {
+        let c = parseComparator(t)?;
+        let cs = parseComparatorTokens(rest)?;
+        Ok(Cons(c, cs))
+    },
+}
+
+def parseCommaPart(part: String): Result (List Comparator) String = {
+    let rawToks = splitSpaceTokens(part);
+    let merged = mergeOpTokens(rawToks)?;
+    parseComparatorTokens(merged)
+}
+
+def concatResults(parts: List String): Result (List Comparator) String = match parts {
+    Nil -> Ok(Nil),
+    Cons(p, rest) -> {
+        let head = parseCommaPart(p)?;
+        let tail = concatResults(rest)?;
+        Ok(appendComparators(head, tail))
+    },
+}
+
+def appendComparators(xs: List Comparator, ys: List Comparator): List Comparator = match xs {
+    Nil -> ys,
+    Cons(x, xr) -> Cons(x, appendComparators(xr, ys)),
+}
+
+def parseBranch(rawBranch: String): Result (List Comparator) String = {
+    let trimmed = trimSpaces(rawBranch);
+    if (strLen(trimmed) == 0) Err("empty branch in version requirement")
+    else {
+        let commaParts = splitCommaStrict(trimmed)?;
+        concatResults(commaParts)
+    }
+}
+
+def parseBranches(rawBranches: List String): Result (List (List Comparator)) String = match rawBranches {
+    Nil -> Ok(Nil),
+    Cons(b, rest) -> {
+        let cs = parseBranch(b)?;
+        let more = parseBranches(rest)?;
+        Ok(Cons(cs, more))
+    },
+}
+
+/// Parse a version requirement expression.
+///
+/// Supports Cargo and npm syntax:
+/// - Caret: `^1.2.3`, `^0.2.3`, `^0.0.3`, `^1.2`, `^1`
+/// - Tilde: `~1.2.3`, `~1.2`, `~1`
+/// - Comparisons: `=1.2.3`, `1.2.3`, `>1.0.0`, `>=1.0.0`, `<2.0.0`, `<=2.0.0`
+/// - Wildcards: `*`, `1.*`, `1.2.*`, `1.x`, `1.2.x`
+/// - Conjunctions: `>=1.0.0, <2.0.0` or `>=1.0.0 <2.0.0`
+/// - Disjunctions: `^1.2.0 || ^2.0.0`
+pub def parseVersionReq(input: String): Result VersionReq String = {
+    let trimmed = trimSpaces(input);
+    if (strLen(trimmed) == 0) Err("empty version requirement")
+    else {
+        let rawBranches = splitOrBranches(trimmed);
+        let branches = parseBranches(rawBranches)?;
+        Ok(VersionReq { branches: branches })
+    }
+}
+
+// ============================================================================
+// VersionReq & Comparator matching
+// ============================================================================
+
+def matchesExact(c: Comparator, v: Version): Bool = match (c.major, c.minor, c.patch) {
+    (Some(maj), Some(min), Some(pat)) ->
+        compareVersion(v, Version { major: maj, minor: min, patch: pat, pre: c.pre, build: Nil }) == 0,
+    (Some(maj), Some(min), None) -> v.major == maj && v.minor == min,
+    (Some(maj), None, None) -> v.major == maj,
+    _ -> false,
+}
+
+def matchesGreater(c: Comparator, v: Version): Bool = match (c.major, c.minor, c.patch) {
+    (Some(maj), Some(min), Some(pat)) ->
+        compareVersion(v, Version { major: maj, minor: min, patch: pat, pre: c.pre, build: Nil }) > 0,
+    (Some(maj), Some(min), None) -> v.major > maj || (v.major == maj && v.minor > min),
+    (Some(maj), None, None) -> v.major > maj,
+    _ -> false,
+}
+
+def matchesGreaterEq(c: Comparator, v: Version): Bool = match (c.major, c.minor, c.patch) {
+    (Some(maj), Some(min), Some(pat)) ->
+        compareVersion(v, Version { major: maj, minor: min, patch: pat, pre: c.pre, build: Nil }) >= 0,
+    (Some(maj), Some(min), None) -> v.major > maj || (v.major == maj && v.minor >= min),
+    (Some(maj), None, None) -> v.major >= maj,
+    _ -> false,
+}
+
+def matchesLess(c: Comparator, v: Version): Bool = match (c.major, c.minor, c.patch) {
+    (Some(maj), Some(min), Some(pat)) ->
+        compareVersion(v, Version { major: maj, minor: min, patch: pat, pre: c.pre, build: Nil }) < 0,
+    (Some(maj), Some(min), None) -> v.major < maj || (v.major == maj && v.minor < min),
+    (Some(maj), None, None) -> v.major < maj,
+    _ -> false,
+}
+
+def matchesLessEq(c: Comparator, v: Version): Bool = match (c.major, c.minor, c.patch) {
+    (Some(maj), Some(min), Some(pat)) ->
+        compareVersion(v, Version { major: maj, minor: min, patch: pat, pre: c.pre, build: Nil }) <= 0,
+    (Some(maj), Some(min), None) -> v.major < maj || (v.major == maj && v.minor <= min),
+    (Some(maj), None, None) -> v.major <= maj,
+    _ -> false,
+}
+
+def matchesTilde(c: Comparator, v: Version): Bool = match (c.major, c.minor, c.patch) {
+    (Some(maj), Some(min), Some(pat)) -> {
+        let lo = Version { major: maj, minor: min, patch: pat, pre: c.pre, build: Nil };
+        v.major == maj && v.minor == min && compareVersion(v, lo) >= 0
+    },
+    (Some(maj), Some(min), None) -> v.major == maj && v.minor == min,
+    (Some(maj), None, None) -> v.major == maj,
+    _ -> false,
+}
+
+def matchesCaret(c: Comparator, v: Version): Bool = match (c.major, c.minor, c.patch) {
+    (Some(maj), Some(min), Some(pat)) -> {
+        let lo = Version { major: maj, minor: min, patch: pat, pre: c.pre, build: Nil };
+        if (compareVersion(v, lo) < 0) false
+        else if (maj > 0) v.major == maj
+        else if (min > 0) v.major == 0 && v.minor == min
+        else v.major == 0 && v.minor == 0 && v.patch == pat
+    },
+    (Some(maj), Some(min), None) -> {
+        if (maj > 0) v.major == maj && v.minor >= min
+        else v.major == 0 && v.minor == min
+    },
+    (Some(maj), None, None) -> v.major == maj,
+    _ -> false,
+}
+
+def matchesWildcard(c: Comparator, v: Version): Bool = match (c.major, c.minor) {
+    (None, _) -> true,
+    (Some(maj), None) -> v.major == maj,
+    (Some(maj), Some(min)) -> v.major == maj && v.minor == min,
+}
+
+def matchesComparatorBounds(c: Comparator, v: Version): Bool = match c.op {
+    OpExact -> matchesExact(c, v),
+    OpGreater -> matchesGreater(c, v),
+    OpGreaterEq -> matchesGreaterEq(c, v),
+    OpLess -> matchesLess(c, v),
+    OpLessEq -> matchesLessEq(c, v),
+    OpTilde -> matchesTilde(c, v),
+    OpCaret -> matchesCaret(c, v),
+    OpWildcard -> matchesWildcard(c, v),
+}
+
+def comparatorAllowsPrerelease(c: Comparator, v: Version): Bool =
+    if (listIsEmpty(c.pre)) false
+    else match (c.major, c.minor, c.patch) {
+        (Some(maj), Some(min), Some(pat)) ->
+            v.major == maj && v.minor == min && v.patch == pat,
+        _ -> false,
+    }
+
+def allBoundsMatch(cs: List Comparator, v: Version): Bool = match cs {
+    Nil -> true,
+    Cons(c, rest) -> matchesComparatorBounds(c, v) && allBoundsMatch(rest, v),
+}
+
+def anyAllowsPrerelease(cs: List Comparator, v: Version): Bool = match cs {
+    Nil -> false,
+    Cons(c, rest) -> comparatorAllowsPrerelease(c, v) || anyAllowsPrerelease(rest, v),
+}
+
+/// Return `true` if `v` matches a single `Comparator`, enforcing the pre-release gate.
+pub def matchesComparator(c: Comparator, v: Version): Bool =
+    if (!matchesComparatorBounds(c, v)) false
+    else if (listIsEmpty(v.pre)) true
+    else comparatorAllowsPrerelease(c, v)
+
+def matchesBranch(cs: List Comparator, v: Version): Bool =
+    if (!allBoundsMatch(cs, v)) false
+    else if (listIsEmpty(v.pre)) true
+    else anyAllowsPrerelease(cs, v)
+
+def anyBranchMatches(bs: List (List Comparator), v: Version): Bool = match bs {
+    Nil -> false,
+    Cons(b, rest) -> matchesBranch(b, v) || anyBranchMatches(rest, v),
+}
+
+/// Return `true` if `v` satisfies the `VersionReq`.
+///
+/// A pre-release `Version` only matches a branch (`||`-separated comparator set)
+/// when at least one comparator in that branch specifies a pre-release tag on the
+/// exact same `(major, minor, patch)` tuple.
+pub def matches(req: VersionReq, v: Version): Bool = anyBranchMatches(req.branches, v)
