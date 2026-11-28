@@ -278,7 +278,25 @@ def main(): Void = {
     assertMatches("pre_partial_wild_12x_lo", "1.2.x >=1.2.0-alpha", "1.2.0-beta", false);
     assertMatches("pre_partial_wild_12x_ok", "1.2.x >=1.2.1-alpha", "1.2.1-beta", true);
     assertMatches("pre_partial_wild_1x_lo", "1.* >=1.0.0-alpha", "1.0.0-beta", false);
-    assertMatches("pre_partial_wild_star_lo", "* >=0.0.0-alpha", "0.0.0-beta", false);
+
+    // Unconditional >=0.0.0 lower bound simplification with (0,0,0) prerelease (npm semver@7.7.4 parity)
+    assertMatches("pre_zero_star_alone_reject", "*", "0.0.0-beta", false);
+    assertMatches("pre_zero_ge000_alone_reject", ">=0.0.0", "0.0.0-beta", false);
+    assertMatches("pre_zero_caret000_alone_reject", "^0.0.0", "0.0.0-beta", false);
+    assertMatches("pre_zero_star_inter", "* >=0.0.0-alpha", "0.0.0-beta", true);
+    assertMatches("pre_zero_star_inter_below", "* >=0.0.0-beta", "0.0.0-alpha", false);
+    assertMatches("pre_zero_0x_inter", "0.x >=0.0.0-alpha", "0.0.0-beta", true);
+    assertMatches("pre_zero_caret0_inter", "^0 >=0.0.0-alpha", "0.0.0-beta", true);
+    assertMatches("pre_zero_caret00_inter", "^0.0 >=0.0.0-alpha", "0.0.0-beta", true);
+    assertMatches("pre_zero_tilde0_inter", "~0 >=0.0.0-alpha", "0.0.0-beta", true);
+    assertMatches("pre_zero_bare0_inter", "0 >=0.0.0-alpha", "0.0.0-beta", true);
+    assertMatches("pre_zero_eq0_inter", "=0 >=0.0.0-alpha", "0.0.0-beta", true);
+    assertMatches("pre_zero_ge0_inter", ">=0 >=0.0.0-alpha", "0.0.0-beta", true);
+    assertMatches("pre_zero_ge000_inter", ">=0.0.0 >=0.0.0-alpha", "0.0.0-beta", true);
+    assertMatches("pre_zero_caret000_inter", "^0.0.0 >=0.0.0-alpha", "0.0.0-beta", true);
+    assertMatches("pre_zero_00x_inter", "0.0.x >=0.0.0-alpha", "0.0.0-beta", true);
+    assertMatches("pre_zero_eq000_exact_reject", "=0.0.0 >=0.0.0-alpha", "0.0.0-beta", false);
+    assertMatches("pre_zero_gt000_strict_reject", ">0.0.0 >=0.0.0-alpha", "0.0.0-beta", false);
     assertMatches("pre_partial_ge_12_lo", ">=1.2 >=1.2.0-alpha", "1.2.0-beta", false);
     assertMatches("pre_partial_ge_12_ok", ">=1.2 >=1.2.1-alpha", "1.2.1-beta", true);
     assertMatches("pre_partial_ge_1_lo", ">=1 >=1.0.0-alpha", "1.0.0-beta", false);

@@ -813,9 +813,46 @@ def comparatorAllowsPrerelease(c: Comparator, v: Version): Bool =
         _ -> false,
     }
 
-def allBoundsMatch(cs: List Comparator, v: Version): Bool = match cs {
+def hasTrivialZeroLowerBound(c: Comparator): Bool =
+    if (!listIsEmpty(c.pre)) false
+    else match c.op {
+        OpWildcard -> match (c.major, c.minor) {
+            (None, _) -> true,
+            (Some(0), None) -> true,
+            (Some(0), Some(0)) -> true,
+            _ -> false,
+        },
+        OpGreaterEq -> match (c.major, c.minor, c.patch) {
+            (Some(0), None, None) -> true,
+            (Some(0), Some(0), None) -> true,
+            (Some(0), Some(0), Some(0)) -> true,
+            _ -> false,
+        },
+        OpCaret -> match (c.major, c.minor, c.patch) {
+            (Some(0), None, None) -> true,
+            (Some(0), Some(0), None) -> true,
+            (Some(0), Some(0), Some(0)) -> true,
+            _ -> false,
+        },
+        OpTilde -> match (c.major, c.minor, c.patch) {
+            (Some(0), None, None) -> true,
+            (Some(0), Some(0), None) -> true,
+            (Some(0), Some(0), Some(0)) -> true,
+            _ -> false,
+        },
+        OpExact -> match (c.major, c.minor, c.patch) {
+            (Some(0), None, None) -> true,
+            (Some(0), Some(0), None) -> true,
+            _ -> false,
+        },
+        _ -> false,
+    }
+
+def allBoundsMatch(cs: List Comparator, v: Version, allowZeroPre: Bool): Bool = match cs {
     Nil -> true,
-    Cons(c, rest) -> matchesComparatorBounds(c, v) && allBoundsMatch(rest, v),
+    Cons(c, rest) ->
+        ((allowZeroPre && hasTrivialZeroLowerBound(c)) || matchesComparatorBounds(c, v))
+            && allBoundsMatch(rest, v, allowZeroPre),
 }
 
 def anyAllowsPrerelease(cs: List Comparator, v: Version): Bool = match cs {
@@ -829,10 +866,14 @@ pub def matchesComparator(c: Comparator, v: Version): Bool =
     else if (listIsEmpty(v.pre)) true
     else comparatorAllowsPrerelease(c, v)
 
-def matchesBranch(cs: List Comparator, v: Version): Bool =
-    if (!allBoundsMatch(cs, v)) false
-    else if (listIsEmpty(v.pre)) true
-    else anyAllowsPrerelease(cs, v)
+def matchesBranch(cs: List Comparator, v: Version): Bool = {
+    let preAllowed = if (listIsEmpty(v.pre)) true else anyAllowsPrerelease(cs, v);
+    if (!preAllowed) false
+    else {
+        let allowZeroPre = v.major == 0 && v.minor == 0 && v.patch == 0 && !listIsEmpty(v.pre);
+        allBoundsMatch(cs, v, allowZeroPre)
+    }
+}
 
 def anyBranchMatches(bs: List (List Comparator), v: Version): Bool = match bs {
     Nil -> false,
