@@ -195,10 +195,10 @@ def strListEq(xs: List String, ys: List String): Bool = match (xs, ys) {
 /// Return `true` if `a` and `b` are strictly identical including build metadata.
 pub def versionExactEq(a: Version, b: Version): Bool =
     a.major == b.major
-        && a.minor == b.minor
-        && a.patch == b.patch
-        && strListEq(a.pre, b.pre)
-        && strListEq(a.build, b.build)
+    && a.minor == b.minor
+    && a.patch == b.patch
+    && strListEq(a.pre, b.pre)
+    && strListEq(a.build, b.build)
 
 pub instance Eq Version {
     def eq(a: Version, b: Version): Bool = compareVersion(a, b) == 0
@@ -538,7 +538,12 @@ pub def parseComparator(raw: String): Result Comparator String = {
                     if (!listIsEmpty(pre) || plusIdx >= 0) {
                         Err("prerelease/build metadata requires major.minor.patch: '" + s + "'")
                     } else if (isWildcardToken(majS)) {
-                        Err("invalid wildcard placement in comparator: '" + s + "'")
+                        if (isWildcardToken(minS)) {
+                            if (hasExplicitOp) Err("wildcard cannot be combined with operator: '" + s + "'")
+                            else Ok(Comparator { op: OpWildcard, major: None, minor: None, patch: None, pre: Nil })
+                        } else {
+                            Err("invalid wildcard placement in comparator: '" + s + "'")
+                        }
                     } else {
                         let maj = parseNonNegNoLeadingZero(majS, "major")?;
                         if (isWildcardToken(minS)) {
@@ -551,20 +556,40 @@ pub def parseComparator(raw: String): Result Comparator String = {
                     }
                 },
                 Cons(majS, Cons(minS, Cons(patS, Nil))) -> {
-                    if (isWildcardToken(majS) || isWildcardToken(minS)) {
-                        Err("invalid wildcard placement in comparator: '" + s + "'")
-                    } else {
-                        let maj = parseNonNegNoLeadingZero(majS, "major")?;
-                        let min = parseNonNegNoLeadingZero(minS, "minor")?;
-                        if (isWildcardToken(patS)) {
+                    if (isWildcardToken(majS)) {
+                        if (isWildcardToken(minS) && isWildcardToken(patS)) {
                             if (hasExplicitOp || !listIsEmpty(pre) || plusIdx >= 0) {
                                 Err("wildcard cannot be combined with operator or prerelease/build: '" + s + "'")
                             } else {
-                                Ok(Comparator { op: OpWildcard, major: Some(maj), minor: Some(min), patch: None, pre: Nil })
+                                Ok(Comparator { op: OpWildcard, major: None, minor: None, patch: None, pre: Nil })
                             }
                         } else {
-                            let pat = parseNonNegNoLeadingZero(patS, "patch")?;
-                            Ok(Comparator { op: op, major: Some(maj), minor: Some(min), patch: Some(pat), pre: pre })
+                            Err("invalid wildcard placement in comparator: '" + s + "'")
+                        }
+                    } else {
+                        let maj = parseNonNegNoLeadingZero(majS, "major")?;
+                        if (isWildcardToken(minS)) {
+                            if (isWildcardToken(patS)) {
+                                if (hasExplicitOp || !listIsEmpty(pre) || plusIdx >= 0) {
+                                    Err("wildcard cannot be combined with operator or prerelease/build: '" + s + "'")
+                                } else {
+                                    Ok(Comparator { op: OpWildcard, major: Some(maj), minor: None, patch: None, pre: Nil })
+                                }
+                            } else {
+                                Err("invalid wildcard placement in comparator: '" + s + "'")
+                            }
+                        } else {
+                            let min = parseNonNegNoLeadingZero(minS, "minor")?;
+                            if (isWildcardToken(patS)) {
+                                if (hasExplicitOp || !listIsEmpty(pre) || plusIdx >= 0) {
+                                    Err("wildcard cannot be combined with operator or prerelease/build: '" + s + "'")
+                                } else {
+                                    Ok(Comparator { op: OpWildcard, major: Some(maj), minor: Some(min), patch: None, pre: Nil })
+                                }
+                            } else {
+                                let pat = parseNonNegNoLeadingZero(patS, "patch")?;
+                                Ok(Comparator { op: op, major: Some(maj), minor: Some(min), patch: Some(pat), pre: pre })
+                            }
                         }
                     }
                 },
@@ -852,7 +877,7 @@ def allBoundsMatch(cs: List Comparator, v: Version, allowZeroPre: Bool): Bool = 
     Nil -> true,
     Cons(c, rest) ->
         ((allowZeroPre && hasTrivialZeroLowerBound(c)) || matchesComparatorBounds(c, v))
-            && allBoundsMatch(rest, v, allowZeroPre),
+        && allBoundsMatch(rest, v, allowZeroPre),
 }
 
 def anyAllowsPrerelease(cs: List Comparator, v: Version): Bool = match cs {
