@@ -267,6 +267,30 @@ def main(): Void = {
     assertMatches("pre_or_branch", "^1.0.0 || ^2.0.0-alpha.1", "2.0.0-alpha.2", true);
     assertMatches("pre_or_branch_diff", "^1.0.0 || ^2.0.0-alpha.1", "1.0.0-alpha.1", false);
 
+    // Partial comparator release lower bounds intersected with prerelease comparators (npm semver@7 parity)
+    assertMatches("pre_partial_caret_12_lo", "^1.2 >=1.2.0-alpha", "1.2.0-beta", false);
+    assertMatches("pre_partial_caret_12_ok", "^1.2 >=1.2.1-alpha", "1.2.1-beta", true);
+    assertMatches("pre_partial_caret_02_lo", "^0.2 >=0.2.0-alpha", "0.2.0-beta", false);
+    assertMatches("pre_partial_caret_1_lo", "^1 >=1.0.0-alpha", "1.0.0-beta", false);
+    assertMatches("pre_partial_tilde_12_lo", "~1.2 >=1.2.0-alpha", "1.2.0-beta", false);
+    assertMatches("pre_partial_tilde_12_ok", "~1.2 >=1.2.1-alpha", "1.2.1-beta", true);
+    assertMatches("pre_partial_tilde_1_lo", "~1 >=1.0.0-alpha", "1.0.0-beta", false);
+    assertMatches("pre_partial_wild_12x_lo", "1.2.x >=1.2.0-alpha", "1.2.0-beta", false);
+    assertMatches("pre_partial_wild_12x_ok", "1.2.x >=1.2.1-alpha", "1.2.1-beta", true);
+    assertMatches("pre_partial_wild_1x_lo", "1.* >=1.0.0-alpha", "1.0.0-beta", false);
+    assertMatches("pre_partial_wild_star_lo", "* >=0.0.0-alpha", "0.0.0-beta", false);
+    assertMatches("pre_partial_ge_12_lo", ">=1.2 >=1.2.0-alpha", "1.2.0-beta", false);
+    assertMatches("pre_partial_ge_12_ok", ">=1.2 >=1.2.1-alpha", "1.2.1-beta", true);
+    assertMatches("pre_partial_ge_1_lo", ">=1 >=1.0.0-alpha", "1.0.0-beta", false);
+    assertMatches("pre_partial_eq_12_lo", "=1.2 >=1.2.0-alpha", "1.2.0-beta", false);
+    assertMatches("pre_partial_eq_12_ok", "=1.2 >=1.2.1-alpha", "1.2.1-beta", true);
+    assertMatches("pre_partial_eq_1_lo", "=1 >=1.0.0-alpha", "1.0.0-beta", false);
+    assertMatches("pre_partial_gt_12_lo", ">1.2 >=1.3.0-alpha", "1.3.0-beta", false);
+    assertMatches("pre_partial_gt_1_lo", ">1 >=2.0.0-alpha", "2.0.0-beta", false);
+    assertMatches("pre_partial_lt_12_hi", "<1.2 >=1.2.0-alpha", "1.2.0-beta", false);
+    assertMatches("pre_partial_le_12_ok", "<=1.2 >=1.2.0-alpha", "1.2.0-beta", true);
+    assertMatches("pre_partial_le_12_hi", "<=1.2 >=1.3.0-alpha", "1.3.0-beta", false);
+
     // Single comparator API & Show formatting
     let comp = match parseComparator("^1.2.3") {
         Ok(c) -> c,

@@ -331,9 +331,11 @@ def parseBuildSection(raw: String): Result (List String) String = {
 
 /// Strictly parse a SemVer 2.0.0 version string (`major.minor.patch[-pre][+build]`).
 ///
-/// Rejects leading zeros (`01.2.3`, `1.0.0-01`), missing or extra version core segments
-/// (`1.2`, `1.2.3.4`), empty pre-release or build segments (`1.0.0-`, `1.0.0+`, `1.0.0-a..b`),
-/// leading/trailing whitespace, `v` prefixes, and illegal characters.
+/// Core components (`major`, `minor`, `patch`) are parsed as bounded 32-bit non-negative
+/// `Int` values (`0..2147483647`); numeric pre-release identifiers support arbitrary-length
+/// digit sequences. Rejects leading zeros (`01.2.3`, `1.0.0-01`), missing or extra version
+/// core segments (`1.2`, `1.2.3.4`), empty pre-release or build segments (`1.0.0-`, `1.0.0+`,
+/// `1.0.0-a..b`), leading/trailing whitespace, `v` prefixes, and illegal characters.
 pub def parseVersion(input: String): Result Version String = {
     let n = strLen(input);
     if (n == 0) Err("empty version string")
@@ -686,12 +688,12 @@ def parseBranches(rawBranches: List String): Result (List (List Comparator)) Str
     },
 }
 
-/// Parse a version requirement expression.
+/// Parse a version requirement expression using the npm `semver` range dialect.
 ///
-/// Supports Cargo and npm syntax:
+/// Supports:
 /// - Caret: `^1.2.3`, `^0.2.3`, `^0.0.3`, `^1.2`, `^1`
 /// - Tilde: `~1.2.3`, `~1.2`, `~1`
-/// - Comparisons: `=1.2.3`, `1.2.3`, `>1.0.0`, `>=1.0.0`, `<2.0.0`, `<=2.0.0`
+/// - Comparisons & exact: `=1.2.3`, bare `1.2.3` (exact match, npm dialect), `>1.0.0`, `>=1.0.0`, `<2.0.0`, `<=2.0.0`
 /// - Wildcards: `*`, `1.*`, `1.2.*`, `1.x`, `1.2.x`
 /// - Conjunctions: `>=1.0.0, <2.0.0` or `>=1.0.0 <2.0.0`
 /// - Disjunctions: `^1.2.0 || ^2.0.0`
@@ -712,24 +714,32 @@ pub def parseVersionReq(input: String): Result VersionReq String = {
 def matchesExact(c: Comparator, v: Version): Bool = match (c.major, c.minor, c.patch) {
     (Some(maj), Some(min), Some(pat)) ->
         compareVersion(v, Version { major: maj, minor: min, patch: pat, pre: c.pre, build: Nil }) == 0,
-    (Some(maj), Some(min), None) -> v.major == maj && v.minor == min,
-    (Some(maj), None, None) -> v.major == maj,
+    (Some(maj), Some(min), None) ->
+        v.major == maj && v.minor == min && compareVersion(v, version(maj, min, 0)) >= 0,
+    (Some(maj), None, None) ->
+        v.major == maj && compareVersion(v, version(maj, 0, 0)) >= 0,
     _ -> false,
 }
 
 def matchesGreater(c: Comparator, v: Version): Bool = match (c.major, c.minor, c.patch) {
     (Some(maj), Some(min), Some(pat)) ->
         compareVersion(v, Version { major: maj, minor: min, patch: pat, pre: c.pre, build: Nil }) > 0,
-    (Some(maj), Some(min), None) -> v.major > maj || (v.major == maj && v.minor > min),
-    (Some(maj), None, None) -> v.major > maj,
+    (Some(maj), Some(min), None) ->
+        if (min == 2147483647) v.major > maj
+        else compareVersion(v, version(maj, min + 1, 0)) >= 0,
+    (Some(maj), None, None) ->
+        if (maj == 2147483647) false
+        else compareVersion(v, version(maj + 1, 0, 0)) >= 0,
     _ -> false,
 }
 
 def matchesGreaterEq(c: Comparator, v: Version): Bool = match (c.major, c.minor, c.patch) {
     (Some(maj), Some(min), Some(pat)) ->
         compareVersion(v, Version { major: maj, minor: min, patch: pat, pre: c.pre, build: Nil }) >= 0,
-    (Some(maj), Some(min), None) -> v.major > maj || (v.major == maj && v.minor >= min),
-    (Some(maj), None, None) -> v.major >= maj,
+    (Some(maj), Some(min), None) ->
+        compareVersion(v, version(maj, min, 0)) >= 0,
+    (Some(maj), None, None) ->
+        compareVersion(v, version(maj, 0, 0)) >= 0,
     _ -> false,
 }
 
@@ -754,8 +764,10 @@ def matchesTilde(c: Comparator, v: Version): Bool = match (c.major, c.minor, c.p
         let lo = Version { major: maj, minor: min, patch: pat, pre: c.pre, build: Nil };
         v.major == maj && v.minor == min && compareVersion(v, lo) >= 0
     },
-    (Some(maj), Some(min), None) -> v.major == maj && v.minor == min,
-    (Some(maj), None, None) -> v.major == maj,
+    (Some(maj), Some(min), None) ->
+        v.major == maj && v.minor == min && compareVersion(v, version(maj, min, 0)) >= 0,
+    (Some(maj), None, None) ->
+        v.major == maj && compareVersion(v, version(maj, 0, 0)) >= 0,
     _ -> false,
 }
 
@@ -768,17 +780,18 @@ def matchesCaret(c: Comparator, v: Version): Bool = match (c.major, c.minor, c.p
         else v.major == 0 && v.minor == 0 && v.patch == pat
     },
     (Some(maj), Some(min), None) -> {
-        if (maj > 0) v.major == maj && v.minor >= min
-        else v.major == 0 && v.minor == min
+        if (maj > 0) v.major == maj && compareVersion(v, version(maj, min, 0)) >= 0
+        else v.major == 0 && v.minor == min && compareVersion(v, version(0, min, 0)) >= 0
     },
-    (Some(maj), None, None) -> v.major == maj,
+    (Some(maj), None, None) ->
+        v.major == maj && compareVersion(v, version(maj, 0, 0)) >= 0,
     _ -> false,
 }
 
 def matchesWildcard(c: Comparator, v: Version): Bool = match (c.major, c.minor) {
-    (None, _) -> true,
-    (Some(maj), None) -> v.major == maj,
-    (Some(maj), Some(min)) -> v.major == maj && v.minor == min,
+    (None, _) -> compareVersion(v, version(0, 0, 0)) >= 0,
+    (Some(maj), None) -> v.major == maj && compareVersion(v, version(maj, 0, 0)) >= 0,
+    (Some(maj), Some(min)) -> v.major == maj && v.minor == min && compareVersion(v, version(maj, min, 0)) >= 0,
 }
 
 def matchesComparatorBounds(c: Comparator, v: Version): Bool = match c.op {
