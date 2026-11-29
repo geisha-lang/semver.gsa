@@ -63,18 +63,22 @@ pub data VersionReq {
 // ============================================================================
 
 /// Construct a release `Version` with empty pre-release and build metadata.
-pub def version(major: Int, minor: Int, patch: Int): Version =
+pub verified def version(major: Int, minor: Int, patch: Int): Version
+    ensures res -> res.major == major && res.minor == minor && res.patch == patch
+=
     Version { major: major, minor: minor, patch: patch, pre: Nil, build: Nil }
 
 /// Construct a `Version` with explicit pre-release and build metadata identifier lists.
-pub def versionFull(major: Int, minor: Int, patch: Int, pre: List String, build: List String): Version =
+pub verified def versionFull(major: Int, minor: Int, patch: Int, pre: List String, build: List String): Version
+    ensures res -> res.major == major && res.minor == minor && res.patch == patch
+=
     Version { major: major, minor: minor, patch: patch, pre: pre, build: build }
 
 /// Return `true` if `v` has one or more pre-release identifiers.
-pub def isPrerelease(v: Version): Bool = !listIsEmpty(v.pre)
+pub verified def isPrerelease(v: Version): Bool = !listIsEmpty(v.pre)
 
 /// Format a `Version` in canonical SemVer 2.0.0 form (`major.minor.patch[-pre][+build]`).
-pub def formatVersion(v: Version): String = {
+pub verified def formatVersion(v: Version): String = {
     let b = bufNew();
     bufPushStr(b, intToStr(v.major));
     bufPushByte(b, 46);
@@ -96,13 +100,16 @@ pub def formatVersion(v: Version): String = {
 // Comparison & equality (SemVer 2.0.0 §10–11)
 // ============================================================================
 
-def isAllDigits(s: String): Bool = {
+verified def isAllDigits(s: String): Bool = {
     let n = strLen(s);
     if (n == 0) false
     else {
         let i = cellNew(0);
         let ok = cellNew(true);
-        while (cellGet(i) < n && cellGet(ok)) {
+        while (cellGet(i) < n && cellGet(ok))
+            invariant 0 <= cellGet(i) && cellGet(i) <= n
+            decreases n - cellGet(i)
+        {
             if (!isDigitByte(strByteAt(s, cellGet(i)))) cellSet(ok, false) else ();
             cellSet(i, cellGet(i) + 1)
         };
@@ -110,22 +117,33 @@ def isAllDigits(s: String): Bool = {
     }
 }
 
-def stripLeadingZeros(s: String): String = {
+verified def stripLeadingZeros(s: String): String
+    ensures res -> (strLen(s) > 0 ==> strLen(res) > 0) && (strLen(s) == 0 ==> strLen(res) == 0)
+= {
     let n = strLen(s);
     let i = cellNew(0);
-    while (cellGet(i) + 1 < n && strByteAt(s, cellGet(i)) == 48) {
+    while (cellGet(i) + 1 < n && strByteAt(s, cellGet(i)) == 48)
+        invariant 0 <= cellGet(i) && (n == 0 ==> cellGet(i) == 0) && (n > 0 ==> cellGet(i) < n)
+        decreases n - cellGet(i)
+    {
         cellSet(i, cellGet(i) + 1)
     };
     if (cellGet(i) == 0) s else strSlice(s, cellGet(i), n)
 }
 
-def compareAscii(a: String, b: String): Int = {
+verified def compareAscii(a: String, b: String): Int
+    ensures res -> res == -1 || res == 0 || res == 1
+= {
     let na = strLen(a);
     let nb = strLen(b);
     let lim = if (na < nb) na else nb;
     let i = cellNew(0);
     let res = cellNew(0);
-    while (cellGet(i) < lim && cellGet(res) == 0) {
+    while (cellGet(i) < lim && cellGet(res) == 0)
+        invariant 0 <= cellGet(i) && cellGet(i) <= lim
+        invariant cellGet(res) == -1 || cellGet(res) == 0 || cellGet(res) == 1
+        decreases lim - cellGet(i)
+    {
         let ba = strByteAt(a, cellGet(i));
         let bb = strByteAt(b, cellGet(i));
         if (ba < bb) cellSet(res, -1)
@@ -139,7 +157,9 @@ def compareAscii(a: String, b: String): Int = {
     else 0
 }
 
-def compareNumericStrings(a: String, b: String): Int = {
+verified def compareNumericStrings(a: String, b: String): Int
+    ensures res -> res == -1 || res == 0 || res == 1
+= {
     let sa = stripLeadingZeros(a);
     let sb = stripLeadingZeros(b);
     let la = strLen(sa);
@@ -149,7 +169,9 @@ def compareNumericStrings(a: String, b: String): Int = {
     else compareAscii(sa, sb)
 }
 
-def comparePreIdent(a: String, b: String): Int = {
+verified def comparePreIdent(a: String, b: String): Int
+    ensures res -> res == -1 || res == 0 || res == 1
+= {
     let aNum = isAllDigits(a);
     let bNum = isAllDigits(b);
     if (aNum && bNum) compareNumericStrings(a, b)
@@ -158,7 +180,9 @@ def comparePreIdent(a: String, b: String): Int = {
     else compareAscii(a, b)
 }
 
-def comparePreList(xs: List String, ys: List String): Int = match (xs, ys) {
+verified def comparePreList(xs: List String, ys: List String): Int
+    ensures res -> res == -1 || res == 0 || res == 1
+= match (xs, ys) {
     (Nil, Nil) -> 0,
     (Nil, Cons(_, _)) -> -1,
     (Cons(_, _), Nil) -> 1,
@@ -172,7 +196,7 @@ def comparePreList(xs: List String, ys: List String): Int = match (xs, ys) {
 ///
 /// Returns `-1` if `a < b`, `0` if `a` and `b` have equal precedence (ignoring `build`),
 /// and `1` if `a > b`.
-pub def compareVersion(a: Version, b: Version): Int =
+pub verified def compareVersion(a: Version, b: Version): Int =
     if (a.major < b.major) -1
     else if (a.major > b.major) 1
     else if (a.minor < b.minor) -1
@@ -186,14 +210,14 @@ pub def compareVersion(a: Version, b: Version): Int =
         (pa, pb) -> comparePreList(pa, pb),
     }
 
-def strListEq(xs: List String, ys: List String): Bool = match (xs, ys) {
+verified def strListEq(xs: List String, ys: List String): Bool = match (xs, ys) {
     (Nil, Nil) -> true,
     (Cons(x, xr), Cons(y, yr)) -> x == y && strListEq(xr, yr),
     _ -> false,
 }
 
 /// Return `true` if `a` and `b` are strictly identical including build metadata.
-pub def versionExactEq(a: Version, b: Version): Bool =
+pub verified def versionExactEq(a: Version, b: Version): Bool =
     a.major == b.major
     && a.minor == b.minor
     && a.patch == b.patch
@@ -216,69 +240,86 @@ pub instance Show Version {
 // Strict SemVer 2.0.0 parsing
 // ============================================================================
 
-def isIdentByte(b: Int): Bool = isAlphaNumByte(b) || b == 45
+verified def isIdentByte(b: Int): Bool = isAlphaNumByte(b) || b == 45
 
-def parseNonNegNoLeadingZero(s: String, label: String): Result Int String = {
+verified def parseNonNegNoLeadingZero(s: String, label: String): Result Int String
+    ensures res -> match res { Ok(v) -> v >= 0, Err(_) -> true }
+= {
     let n = strLen(s);
     if (n == 0) Err("empty " + label + " component")
     else if (n > 1 && strByteAt(s, 0) == 48) Err("leading zero in " + label + " component: '" + s + "'")
     else {
         let i = cellNew(0);
         let acc = cellNew(0);
-        let err = cellNew("");
-        while (cellGet(i) < n && strLen(cellGet(err)) == 0) {
+        let errKind = cellNew(0); // 0 = ok, 1 = invalid char, 2 = overflow
+        while (cellGet(i) < n && cellGet(errKind) == 0)
+            invariant 0 <= cellGet(i) && cellGet(i) <= n && cellGet(acc) >= 0
+            decreases n - cellGet(i)
+        {
             let b = strByteAt(s, cellGet(i));
             if (!isDigitByte(b)) {
-                cellSet(err, "invalid character in " + label + " component: '" + s + "'")
+                cellSet(errKind, 1)
             } else {
                 let d = b - 48;
                 let cur = cellGet(acc);
                 if (cur > (2147483647 - d) / 10) {
-                    cellSet(err, label + " component overflows 32-bit Int: '" + s + "'")
+                    cellSet(errKind, 2)
                 } else {
                     cellSet(acc, cur * 10 + d)
                 }
             };
             cellSet(i, cellGet(i) + 1)
         };
-        if (strLen(cellGet(err)) > 0) Err(cellGet(err))
+        let ek = cellGet(errKind);
+        if (ek == 1) Err("invalid character in " + label + " component: '" + s + "'")
+        else if (ek == 2) Err(label + " component overflows 32-bit Int: '" + s + "'")
         else Ok(cellGet(acc))
     }
 }
 
-def splitDotStrict(s: String, kind: String): Result (List String) String = {
+verified def splitDotStrict(s: String, kind: String): Result (List String) String = {
     let n = strLen(s);
     if (n == 0) Err("empty " + kind + " section")
     else {
         let i = cellNew(0);
         let start = cellNew(0);
         let parts = cellNew(Nil);
-        let err = cellNew("");
-        while (cellGet(i) <= n && strLen(cellGet(err)) == 0) {
-            let atEnd = cellGet(i) == n;
-            let isDot = if (atEnd) true else strByteAt(s, cellGet(i)) == 46;
-            if (isDot) {
-                let segLen = cellGet(i) - cellGet(start);
+        let hasErr = cellNew(false);
+        while (cellGet(i) < n && !cellGet(hasErr))
+            invariant 0 <= cellGet(i) && cellGet(i) <= n
+            invariant 0 <= cellGet(start) && cellGet(start) <= cellGet(i)
+            decreases n - cellGet(i)
+        {
+            let idx = cellGet(i);
+            if (strByteAt(s, idx) == 46) {
+                let segLen = idx - cellGet(start);
                 if (segLen == 0) {
-                    cellSet(err, "empty identifier in " + kind)
+                    cellSet(hasErr, true)
                 } else {
-                    let seg = strSlice(s, cellGet(start), cellGet(i));
+                    let seg = strSlice(s, cellGet(start), idx);
                     cellSet(parts, Cons(seg, cellGet(parts)));
-                    cellSet(start, cellGet(i) + 1)
+                    cellSet(start, idx + 1)
                 }
             } else ();
-            cellSet(i, cellGet(i) + 1)
+            cellSet(i, idx + 1)
         };
-        if (strLen(cellGet(err)) > 0) Err(cellGet(err))
-        else Ok(listRev(cellGet(parts)))
+        if (cellGet(hasErr) || n - cellGet(start) == 0) {
+            Err("empty identifier in " + kind)
+        } else {
+            let lastSeg = strSlice(s, cellGet(start), n);
+            Ok(listRev(Cons(lastSeg, cellGet(parts))))
+        }
     }
 }
 
-def validateIdentChars(seg: String, kind: String): Result Void String = {
+verified def validateIdentChars(seg: String, kind: String): Result Void String = {
     let n = strLen(seg);
     let i = cellNew(0);
     let ok = cellNew(true);
-    while (cellGet(i) < n && cellGet(ok)) {
+    while (cellGet(i) < n && cellGet(ok))
+        invariant 0 <= cellGet(i) && cellGet(i) <= n
+        decreases n - cellGet(i)
+    {
         if (!isIdentByte(strByteAt(seg, cellGet(i)))) cellSet(ok, false) else ();
         cellSet(i, cellGet(i) + 1)
     };
@@ -286,7 +327,7 @@ def validateIdentChars(seg: String, kind: String): Result Void String = {
     else Err("invalid character in " + kind + " identifier: '" + seg + "'")
 }
 
-def validatePreIdents(xs: List String): Result (List String) String = match xs {
+verified def validatePreIdents(xs: List String): Result (List String) String = match xs {
     Nil -> Ok(Nil),
     Cons(seg, rest) -> {
         let _ = validateIdentChars(seg, "prerelease")?;
@@ -299,7 +340,7 @@ def validatePreIdents(xs: List String): Result (List String) String = match xs {
     },
 }
 
-def validateBuildIdents(xs: List String): Result (List String) String = match xs {
+verified def validateBuildIdents(xs: List String): Result (List String) String = match xs {
     Nil -> Ok(Nil),
     Cons(seg, rest) -> {
         let _ = validateIdentChars(seg, "build metadata")?;
@@ -308,23 +349,30 @@ def validateBuildIdents(xs: List String): Result (List String) String = match xs
     },
 }
 
-def findFirstByte(s: String, target: Int, from: Int): Int = {
+verified def findFirstByte(s: String, target: Int, from: Int): Int
+    requires from >= 0 && from <= strLen(s)
+    ensures res -> res == -1 || (res >= from && res < strLen(s))
+= {
     let n = strLen(s);
     let i = cellNew(from);
     let found = cellNew(-1);
-    while (cellGet(i) < n && cellGet(found) == -1) {
+    while (cellGet(i) < n && cellGet(found) == -1)
+        invariant from <= cellGet(i) && cellGet(i) <= n
+        invariant cellGet(found) == -1 || (cellGet(found) >= from && cellGet(found) < n)
+        decreases n - cellGet(i)
+    {
         if (strByteAt(s, cellGet(i)) == target) cellSet(found, cellGet(i)) else ();
         cellSet(i, cellGet(i) + 1)
     };
     cellGet(found)
 }
 
-def parsePreSection(raw: String): Result (List String) String = {
+verified def parsePreSection(raw: String): Result (List String) String = {
     let parts = splitDotStrict(raw, "prerelease")?;
     validatePreIdents(parts)
 }
 
-def parseBuildSection(raw: String): Result (List String) String = {
+verified def parseBuildSection(raw: String): Result (List String) String = {
     let parts = splitDotStrict(raw, "build metadata")?;
     validateBuildIdents(parts)
 }
@@ -336,7 +384,7 @@ def parseBuildSection(raw: String): Result (List String) String = {
 /// digit sequences. Rejects leading zeros (`01.2.3`, `1.0.0-01`), missing or extra version
 /// core segments (`1.2`, `1.2.3.4`), empty pre-release or build segments (`1.0.0-`, `1.0.0+`,
 /// `1.0.0-a..b`), leading/trailing whitespace, `v` prefixes, and illegal characters.
-pub def parseVersion(input: String): Result Version String = {
+pub verified def parseVersion(input: String): Result Version String = {
     let n = strLen(input);
     if (n == 0) Err("empty version string")
     else {
@@ -360,6 +408,7 @@ pub def parseVersion(input: String): Result Version String = {
                 let maj = parseNonNegNoLeadingZero(majS, "major")?;
                 let min = parseNonNegNoLeadingZero(minS, "minor")?;
                 let pat = parseNonNegNoLeadingZero(patS, "patch")?;
+                assert(maj >= 0 && min >= 0 && pat >= 0);
                 Ok(Version { major: maj, minor: min, patch: pat, pre: pre, build: build })
             },
             _ -> Err("version core must have exactly three dot-separated numbers (major.minor.patch): '" + coreStr + "'"),
@@ -371,7 +420,7 @@ pub def parseVersion(input: String): Result Version String = {
 // Formatting for Comparator and VersionReq
 // ============================================================================
 
-def opPrefix(op: Op): String = match op {
+verified def opPrefix(op: Op): String = match op {
     OpExact -> "=",
     OpGreater -> ">",
     OpGreaterEq -> ">=",
@@ -383,7 +432,7 @@ def opPrefix(op: Op): String = match op {
 }
 
 /// Format a `Comparator` as a canonical constraint string.
-pub def formatComparator(c: Comparator): String = match c.op {
+pub verified def formatComparator(c: Comparator): String = match c.op {
     OpWildcard -> match (c.major, c.minor) {
         (None, _) -> "*",
         (Some(maj), None) -> intToStr(maj) + ".*",
@@ -418,20 +467,20 @@ pub def formatComparator(c: Comparator): String = match c.op {
     },
 }
 
-def formatComparatorList(cs: List Comparator): String = match cs {
+verified def formatComparatorList(cs: List Comparator): String = match cs {
     Nil -> "*",
     Cons(c, Nil) -> formatComparator(c),
     Cons(c, rest) -> formatComparator(c) + ", " + formatComparatorList(rest),
 }
 
-def formatBranches(bs: List (List Comparator)): String = match bs {
+verified def formatBranches(bs: List (List Comparator)): String = match bs {
     Nil -> "",
     Cons(b, Nil) -> formatComparatorList(b),
     Cons(b, rest) -> formatComparatorList(b) + " || " + formatBranches(rest),
 }
 
 /// Format a `VersionReq` as a canonical range expression.
-pub def formatVersionReq(req: VersionReq): String = formatBranches(req.branches)
+pub verified def formatVersionReq(req: VersionReq): String = formatBranches(req.branches)
 
 pub instance Show Comparator {
     def show(c: Comparator): String = formatComparator(c)
@@ -445,27 +494,36 @@ pub instance Show VersionReq {
 // VersionReq & Comparator parsing
 // ============================================================================
 
-def isWildcardToken(s: String): Bool = s == "*" || s == "x" || s == "X"
+verified def isWildcardToken(s: String): Bool = s == "*" || s == "x" || s == "X"
 
-def trimSpaces(s: String): String = {
+verified def trimSpaces(s: String): String = {
     let n = strLen(s);
     let l = cellNew(0);
-    while (cellGet(l) < n && isSpaceByte(strByteAt(s, cellGet(l)))) {
+    while (cellGet(l) < n && isSpaceByte(strByteAt(s, cellGet(l))))
+        invariant 0 <= cellGet(l) && cellGet(l) <= n
+        decreases n - cellGet(l)
+    {
         cellSet(l, cellGet(l) + 1)
     };
     let r = cellNew(n);
-    while (cellGet(r) > cellGet(l) && isSpaceByte(strByteAt(s, cellGet(r) - 1))) {
+    while (cellGet(r) > cellGet(l) && isSpaceByte(strByteAt(s, cellGet(r) - 1)))
+        invariant cellGet(l) <= cellGet(r) && cellGet(r) <= n
+        decreases cellGet(r) - cellGet(l)
+    {
         cellSet(r, cellGet(r) - 1)
     };
     strSlice(s, cellGet(l), cellGet(r))
 }
 
-def splitOrBranches(s: String): List String = {
+verified def splitOrBranches(s: String): List String = {
     let n = strLen(s);
     let i = cellNew(0);
     let start = cellNew(0);
     let acc = cellNew(Nil);
-    while (cellGet(i) < n) {
+    while (cellGet(i) < n)
+        invariant 0 <= cellGet(start) && cellGet(start) <= cellGet(i) && cellGet(i) <= n
+        decreases n - cellGet(i)
+    {
         if (cellGet(i) + 1 < n && strByteAt(s, cellGet(i)) == 124 && strByteAt(s, cellGet(i) + 1) == 124) {
             cellSet(acc, Cons(strSlice(s, cellGet(start), cellGet(i)), cellGet(acc)));
             cellSet(i, cellGet(i) + 2);
@@ -478,11 +536,11 @@ def splitOrBranches(s: String): List String = {
     listRev(cellGet(acc))
 }
 
-def isOpStartByte(b: Int): Bool =
+verified def isOpStartByte(b: Int): Bool =
     b == 61 || b == 62 || b == 60 || b == 126 || b == 94
 
 /// Parse a single comparator token (e.g. `^1.2.3`, `~1.2`, `>=1.0.0`, `=1.2.3`, `*`, `1.2.*`).
-pub def parseComparator(raw: String): Result Comparator String = {
+pub verified def parseComparator(raw: String): Result Comparator String = {
     let s = trimSpaces(raw);
     let n = strLen(s);
     if (n == 0) Err("empty comparator")
@@ -531,6 +589,7 @@ pub def parseComparator(raw: String): Result Comparator String = {
                         else Ok(Comparator { op: OpWildcard, major: None, minor: None, patch: None, pre: Nil })
                     } else {
                         let maj = parseNonNegNoLeadingZero(majS, "major")?;
+                        assert(maj >= 0);
                         Ok(Comparator { op: op, major: Some(maj), minor: None, patch: None, pre: Nil })
                     }
                 },
@@ -551,6 +610,7 @@ pub def parseComparator(raw: String): Result Comparator String = {
                             else Ok(Comparator { op: OpWildcard, major: Some(maj), minor: None, patch: None, pre: Nil })
                         } else {
                             let min = parseNonNegNoLeadingZero(minS, "minor")?;
+                            assert(maj >= 0 && min >= 0);
                             Ok(Comparator { op: op, major: Some(maj), minor: Some(min), patch: None, pre: Nil })
                         }
                     }
@@ -588,6 +648,7 @@ pub def parseComparator(raw: String): Result Comparator String = {
                                 }
                             } else {
                                 let pat = parseNonNegNoLeadingZero(patS, "patch")?;
+                                assert(maj >= 0 && min >= 0 && pat >= 0);
                                 Ok(Comparator { op: op, major: Some(maj), minor: Some(min), patch: Some(pat), pre: pre })
                             }
                         }
@@ -599,53 +660,74 @@ pub def parseComparator(raw: String): Result Comparator String = {
     }
 }
 
-def splitCommaStrict(s: String): Result (List String) String = {
+verified def splitCommaStrict(s: String): Result (List String) String = {
     let n = strLen(s);
     let i = cellNew(0);
     let start = cellNew(0);
     let acc = cellNew(Nil);
-    let err = cellNew("");
-    while (cellGet(i) <= n && strLen(cellGet(err)) == 0) {
-        let atEnd = cellGet(i) == n;
-        let isComma = if (atEnd) true else strByteAt(s, cellGet(i)) == 44;
-        if (isComma) {
-            let seg = trimSpaces(strSlice(s, cellGet(start), cellGet(i)));
+    let hasErr = cellNew(false);
+    while (cellGet(i) < n && !cellGet(hasErr))
+        invariant 0 <= cellGet(i) && cellGet(i) <= n
+        invariant 0 <= cellGet(start) && cellGet(start) <= cellGet(i)
+        decreases n - cellGet(i)
+    {
+        let idx = cellGet(i);
+        if (strByteAt(s, idx) == 44) {
+            let seg = trimSpaces(strSlice(s, cellGet(start), idx));
             if (strLen(seg) == 0) {
-                cellSet(err, "empty comparator around ',' in version requirement")
+                cellSet(hasErr, true)
             } else {
                 cellSet(acc, Cons(seg, cellGet(acc)));
-                cellSet(start, cellGet(i) + 1)
+                cellSet(start, idx + 1)
             }
         } else ();
-        cellSet(i, cellGet(i) + 1)
+        cellSet(i, idx + 1)
     };
-    if (strLen(cellGet(err)) > 0) Err(cellGet(err))
-    else Ok(listRev(cellGet(acc)))
+    if (cellGet(hasErr)) {
+        Err("empty comparator around ',' in version requirement")
+    } else {
+        let lastSeg = trimSpaces(strSlice(s, cellGet(start), n));
+        if (strLen(lastSeg) == 0) {
+            Err("empty comparator around ',' in version requirement")
+        } else {
+            Ok(listRev(Cons(lastSeg, cellGet(acc))))
+        }
+    }
 }
 
-def splitSpaceTokens(s: String): List String = {
+verified def splitSpaceTokens(s: String): List String = {
     let n = strLen(s);
     let i = cellNew(0);
+    let start = cellNew(-1);
     let acc = cellNew(Nil);
-    while (cellGet(i) < n) {
-        while (cellGet(i) < n && isSpaceByte(strByteAt(s, cellGet(i)))) {
-            cellSet(i, cellGet(i) + 1)
+    while (cellGet(i) < n)
+        invariant 0 <= cellGet(i) && cellGet(i) <= n
+        invariant cellGet(start) == -1 || (0 <= cellGet(start) && cellGet(start) < cellGet(i))
+        decreases n - cellGet(i)
+    {
+        let idx = cellGet(i);
+        if (isSpaceByte(strByteAt(s, idx))) {
+            if (cellGet(start) >= 0) {
+                cellSet(acc, Cons(strSlice(s, cellGet(start), idx), cellGet(acc)));
+                cellSet(start, -1)
+            } else ()
+        } else {
+            if (cellGet(start) < 0) {
+                cellSet(start, idx)
+            } else ()
         };
-        let start = cellGet(i);
-        while (cellGet(i) < n && !isSpaceByte(strByteAt(s, cellGet(i)))) {
-            cellSet(i, cellGet(i) + 1)
-        };
-        if (cellGet(i) > start) {
-            cellSet(acc, Cons(strSlice(s, start, cellGet(i)), cellGet(acc)))
-        } else ()
+        cellSet(i, idx + 1)
     };
+    if (cellGet(start) >= 0) {
+        cellSet(acc, Cons(strSlice(s, cellGet(start), n), cellGet(acc)))
+    } else ();
     listRev(cellGet(acc))
 }
 
-def isPureOpToken(tok: String): Bool =
+verified def isPureOpToken(tok: String): Bool =
     tok == "=" || tok == ">" || tok == ">=" || tok == "<" || tok == "<=" || tok == "~" || tok == "^"
 
-def mergeOpTokens(toks: List String): Result (List String) String = match toks {
+verified def mergeOpTokens(toks: List String): Result (List String) String = match toks {
     Nil -> Ok(Nil),
     Cons(t, rest) -> {
         if (isPureOpToken(t)) {
@@ -666,7 +748,7 @@ def mergeOpTokens(toks: List String): Result (List String) String = match toks {
     },
 }
 
-def parseComparatorTokens(toks: List String): Result (List Comparator) String = match toks {
+verified def parseComparatorTokens(toks: List String): Result (List Comparator) String = match toks {
     Nil -> Ok(Nil),
     Cons(t, rest) -> {
         let c = parseComparator(t)?;
@@ -675,13 +757,13 @@ def parseComparatorTokens(toks: List String): Result (List Comparator) String = 
     },
 }
 
-def parseCommaPart(part: String): Result (List Comparator) String = {
+verified def parseCommaPart(part: String): Result (List Comparator) String = {
     let rawToks = splitSpaceTokens(part);
     let merged = mergeOpTokens(rawToks)?;
     parseComparatorTokens(merged)
 }
 
-def concatResults(parts: List String): Result (List Comparator) String = match parts {
+verified def concatResults(parts: List String): Result (List Comparator) String = match parts {
     Nil -> Ok(Nil),
     Cons(p, rest) -> {
         let head = parseCommaPart(p)?;
@@ -690,12 +772,12 @@ def concatResults(parts: List String): Result (List Comparator) String = match p
     },
 }
 
-def appendComparators(xs: List Comparator, ys: List Comparator): List Comparator = match xs {
+verified def appendComparators(xs: List Comparator, ys: List Comparator): List Comparator = match xs {
     Nil -> ys,
     Cons(x, xr) -> Cons(x, appendComparators(xr, ys)),
 }
 
-def parseBranch(rawBranch: String): Result (List Comparator) String = {
+verified def parseBranch(rawBranch: String): Result (List Comparator) String = {
     let trimmed = trimSpaces(rawBranch);
     if (strLen(trimmed) == 0) Err("empty branch in version requirement")
     else {
@@ -704,7 +786,7 @@ def parseBranch(rawBranch: String): Result (List Comparator) String = {
     }
 }
 
-def parseBranches(rawBranches: List String): Result (List (List Comparator)) String = match rawBranches {
+verified def parseBranches(rawBranches: List String): Result (List (List Comparator)) String = match rawBranches {
     Nil -> Ok(Nil),
     Cons(b, rest) -> {
         let cs = parseBranch(b)?;
@@ -722,7 +804,7 @@ def parseBranches(rawBranches: List String): Result (List (List Comparator)) Str
 /// - Wildcards: `*`, `1.*`, `1.2.*`, `1.x`, `1.2.x`
 /// - Conjunctions: `>=1.0.0, <2.0.0` or `>=1.0.0 <2.0.0`
 /// - Disjunctions: `^1.2.0 || ^2.0.0`
-pub def parseVersionReq(input: String): Result VersionReq String = {
+pub verified def parseVersionReq(input: String): Result VersionReq String = {
     let trimmed = trimSpaces(input);
     if (strLen(trimmed) == 0) Err("empty version requirement")
     else {
@@ -736,7 +818,7 @@ pub def parseVersionReq(input: String): Result VersionReq String = {
 // VersionReq & Comparator matching
 // ============================================================================
 
-def matchesExact(c: Comparator, v: Version): Bool = match (c.major, c.minor, c.patch) {
+verified def matchesExact(c: Comparator, v: Version): Bool = match (c.major, c.minor, c.patch) {
     (Some(maj), Some(min), Some(pat)) ->
         compareVersion(v, Version { major: maj, minor: min, patch: pat, pre: c.pre, build: Nil }) == 0,
     (Some(maj), Some(min), None) ->
@@ -746,7 +828,7 @@ def matchesExact(c: Comparator, v: Version): Bool = match (c.major, c.minor, c.p
     _ -> false,
 }
 
-def matchesGreater(c: Comparator, v: Version): Bool = match (c.major, c.minor, c.patch) {
+verified def matchesGreater(c: Comparator, v: Version): Bool = match (c.major, c.minor, c.patch) {
     (Some(maj), Some(min), Some(pat)) ->
         compareVersion(v, Version { major: maj, minor: min, patch: pat, pre: c.pre, build: Nil }) > 0,
     (Some(maj), Some(min), None) ->
@@ -758,7 +840,7 @@ def matchesGreater(c: Comparator, v: Version): Bool = match (c.major, c.minor, c
     _ -> false,
 }
 
-def matchesGreaterEq(c: Comparator, v: Version): Bool = match (c.major, c.minor, c.patch) {
+verified def matchesGreaterEq(c: Comparator, v: Version): Bool = match (c.major, c.minor, c.patch) {
     (Some(maj), Some(min), Some(pat)) ->
         compareVersion(v, Version { major: maj, minor: min, patch: pat, pre: c.pre, build: Nil }) >= 0,
     (Some(maj), Some(min), None) ->
@@ -768,7 +850,7 @@ def matchesGreaterEq(c: Comparator, v: Version): Bool = match (c.major, c.minor,
     _ -> false,
 }
 
-def matchesLess(c: Comparator, v: Version): Bool = match (c.major, c.minor, c.patch) {
+verified def matchesLess(c: Comparator, v: Version): Bool = match (c.major, c.minor, c.patch) {
     (Some(maj), Some(min), Some(pat)) ->
         compareVersion(v, Version { major: maj, minor: min, patch: pat, pre: c.pre, build: Nil }) < 0,
     (Some(maj), Some(min), None) -> v.major < maj || (v.major == maj && v.minor < min),
@@ -776,7 +858,7 @@ def matchesLess(c: Comparator, v: Version): Bool = match (c.major, c.minor, c.pa
     _ -> false,
 }
 
-def matchesLessEq(c: Comparator, v: Version): Bool = match (c.major, c.minor, c.patch) {
+verified def matchesLessEq(c: Comparator, v: Version): Bool = match (c.major, c.minor, c.patch) {
     (Some(maj), Some(min), Some(pat)) ->
         compareVersion(v, Version { major: maj, minor: min, patch: pat, pre: c.pre, build: Nil }) <= 0,
     (Some(maj), Some(min), None) -> v.major < maj || (v.major == maj && v.minor <= min),
@@ -784,7 +866,7 @@ def matchesLessEq(c: Comparator, v: Version): Bool = match (c.major, c.minor, c.
     _ -> false,
 }
 
-def matchesTilde(c: Comparator, v: Version): Bool = match (c.major, c.minor, c.patch) {
+verified def matchesTilde(c: Comparator, v: Version): Bool = match (c.major, c.minor, c.patch) {
     (Some(maj), Some(min), Some(pat)) -> {
         let lo = Version { major: maj, minor: min, patch: pat, pre: c.pre, build: Nil };
         v.major == maj && v.minor == min && compareVersion(v, lo) >= 0
@@ -796,7 +878,7 @@ def matchesTilde(c: Comparator, v: Version): Bool = match (c.major, c.minor, c.p
     _ -> false,
 }
 
-def matchesCaret(c: Comparator, v: Version): Bool = match (c.major, c.minor, c.patch) {
+verified def matchesCaret(c: Comparator, v: Version): Bool = match (c.major, c.minor, c.patch) {
     (Some(maj), Some(min), Some(pat)) -> {
         let lo = Version { major: maj, minor: min, patch: pat, pre: c.pre, build: Nil };
         if (compareVersion(v, lo) < 0) false
@@ -813,13 +895,13 @@ def matchesCaret(c: Comparator, v: Version): Bool = match (c.major, c.minor, c.p
     _ -> false,
 }
 
-def matchesWildcard(c: Comparator, v: Version): Bool = match (c.major, c.minor) {
+verified def matchesWildcard(c: Comparator, v: Version): Bool = match (c.major, c.minor) {
     (None, _) -> compareVersion(v, version(0, 0, 0)) >= 0,
     (Some(maj), None) -> v.major == maj && compareVersion(v, version(maj, 0, 0)) >= 0,
     (Some(maj), Some(min)) -> v.major == maj && v.minor == min && compareVersion(v, version(maj, min, 0)) >= 0,
 }
 
-def matchesComparatorBounds(c: Comparator, v: Version): Bool = match c.op {
+verified def matchesComparatorBounds(c: Comparator, v: Version): Bool = match c.op {
     OpExact -> matchesExact(c, v),
     OpGreater -> matchesGreater(c, v),
     OpGreaterEq -> matchesGreaterEq(c, v),
@@ -830,7 +912,7 @@ def matchesComparatorBounds(c: Comparator, v: Version): Bool = match c.op {
     OpWildcard -> matchesWildcard(c, v),
 }
 
-def comparatorAllowsPrerelease(c: Comparator, v: Version): Bool =
+verified def comparatorAllowsPrerelease(c: Comparator, v: Version): Bool =
     if (listIsEmpty(c.pre)) false
     else match (c.major, c.minor, c.patch) {
         (Some(maj), Some(min), Some(pat)) ->
@@ -838,7 +920,7 @@ def comparatorAllowsPrerelease(c: Comparator, v: Version): Bool =
         _ -> false,
     }
 
-def hasTrivialZeroLowerBound(c: Comparator): Bool =
+verified def hasTrivialZeroLowerBound(c: Comparator): Bool =
     if (!listIsEmpty(c.pre)) false
     else match c.op {
         OpWildcard -> match (c.major, c.minor) {
@@ -873,25 +955,25 @@ def hasTrivialZeroLowerBound(c: Comparator): Bool =
         _ -> false,
     }
 
-def allBoundsMatch(cs: List Comparator, v: Version, allowZeroPre: Bool): Bool = match cs {
+verified def allBoundsMatch(cs: List Comparator, v: Version, allowZeroPre: Bool): Bool = match cs {
     Nil -> true,
     Cons(c, rest) ->
         ((allowZeroPre && hasTrivialZeroLowerBound(c)) || matchesComparatorBounds(c, v))
         && allBoundsMatch(rest, v, allowZeroPre),
 }
 
-def anyAllowsPrerelease(cs: List Comparator, v: Version): Bool = match cs {
+verified def anyAllowsPrerelease(cs: List Comparator, v: Version): Bool = match cs {
     Nil -> false,
     Cons(c, rest) -> comparatorAllowsPrerelease(c, v) || anyAllowsPrerelease(rest, v),
 }
 
 /// Return `true` if `v` matches a single `Comparator`, enforcing the pre-release gate.
-pub def matchesComparator(c: Comparator, v: Version): Bool =
+pub verified def matchesComparator(c: Comparator, v: Version): Bool =
     if (!matchesComparatorBounds(c, v)) false
     else if (listIsEmpty(v.pre)) true
     else comparatorAllowsPrerelease(c, v)
 
-def matchesBranch(cs: List Comparator, v: Version): Bool = {
+verified def matchesBranch(cs: List Comparator, v: Version): Bool = {
     let preAllowed = if (listIsEmpty(v.pre)) true else anyAllowsPrerelease(cs, v);
     if (!preAllowed) false
     else {
@@ -900,7 +982,7 @@ def matchesBranch(cs: List Comparator, v: Version): Bool = {
     }
 }
 
-def isAnyComparator(c: Comparator): Bool =
+verified def isAnyComparator(c: Comparator): Bool =
     if (!listIsEmpty(c.pre)) false
     else match c.op {
         OpWildcard -> match c.major {
@@ -916,20 +998,20 @@ def isAnyComparator(c: Comparator): Bool =
         _ -> false,
     }
 
-def allAnyComparators(cs: List Comparator): Bool = match cs {
+verified def allAnyComparators(cs: List Comparator): Bool = match cs {
     Nil -> true,
     Cons(c, rest) -> isAnyComparator(c) && allAnyComparators(rest),
 }
 
-def isAnyBranch(cs: List Comparator): Bool =
+verified def isAnyBranch(cs: List Comparator): Bool =
     !listIsEmpty(cs) && allAnyComparators(cs)
 
-def hasAnyBranch(bs: List (List Comparator)): Bool = match bs {
+verified def hasAnyBranch(bs: List (List Comparator)): Bool = match bs {
     Nil -> false,
     Cons(b, rest) -> isAnyBranch(b) || hasAnyBranch(rest),
 }
 
-def anyBranchMatches(bs: List (List Comparator), v: Version): Bool = match bs {
+verified def anyBranchMatches(bs: List (List Comparator), v: Version): Bool = match bs {
     Nil -> false,
     Cons(b, rest) -> matchesBranch(b, v) || anyBranchMatches(rest, v),
 }
@@ -942,6 +1024,6 @@ def anyBranchMatches(bs: List (List Comparator), v: Version): Bool = match bs {
 ///   all pre-release versions).
 /// - Otherwise, a pre-release `Version` only matches a branch when at least one comparator
 ///   in that branch specifies a pre-release tag on the exact same `(major, minor, patch)` tuple.
-pub def matches(req: VersionReq, v: Version): Bool =
+pub verified def matches(req: VersionReq, v: Version): Bool =
     if (hasAnyBranch(req.branches)) listIsEmpty(v.pre) && compareVersion(v, version(0, 0, 0)) >= 0
     else anyBranchMatches(req.branches, v)
