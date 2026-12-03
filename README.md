@@ -1,6 +1,6 @@
-# semver.gsa (`geisha-lang/semver.gsa`)
+# semver.sdr (`sidra-lang/semver.sdr`)
 
-Pure-Geisha [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html) parser, comparator, and npm-dialect version range matcher.
+Pure-Sidra [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html) parser, comparator, and npm-dialect version range matcher.
 
 ## Features
 
@@ -18,14 +18,14 @@ Pure-Geisha [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html) par
 
 ## Usage
 
-Add to your `geisha.toml`:
+Add to your `sidra.toml`:
 
 ```toml
 [deps]
-semver = { git = "github.com/geisha-lang/semver.gsa", version = "0.1.0" }
+semver = { git = "github.com/sidra-lang/semver.sdr", version = "0.1.0" }
 ```
 
-```geisha
+```sidra
 use semver.{parseVersion, parseVersionReq, matches, show}
 use std.result.{Ok, Err}
 
@@ -42,7 +42,7 @@ def main(): Void = match (parseVersion("1.4.2-beta.1+exp.sha"), parseVersionReq(
 ## Development
 
 ```sh
-geisha check
-geisha doc semver
-geisha test
+sidra check
+sidra doc semver
+sidra test
 ```

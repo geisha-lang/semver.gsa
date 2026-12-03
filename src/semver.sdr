@@ -1,4 +1,4 @@
-// Pure-Geisha Semantic Versioning 2.0.0 parser, comparator, and version range matcher (`semver`).
+// Pure-Sidra Semantic Versioning 2.0.0 parser, comparator, and version range matcher (`semver`).
 // Strictly follows SemVer 2.0.0 (https://semver.org/spec/v2.0.0.html) §1-§11 and
 // Cargo / npm version requirement semantics.
 
